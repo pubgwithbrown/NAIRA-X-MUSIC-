@@ -189,72 +189,33 @@ async def _ask_ai(chat_id, prompt, sender_id=None, is_owner=False, sender_name=N
     messages.extend(_history(history_key))
     messages.append({"role": "user", "content": prompt[:3000]})
 
+    # Match Samar-xd's SMART-CHAT-API request flow exactly.
+    # Keep Naira's persona, member directory, and chat history above unchanged.
     timeout = aiohttp.ClientTimeout(total=45, connect=10)
-    if AI_PROVIDER == "gemini":
-        headers = {"x-goog-api-key": API_KEY, "Content-Type": "application/json"}
-        system_text = "\n\n".join(
-            item["content"] for item in messages if item.get("role") == "system"
-        )
-        contents = [
-            {
-                "role": "model" if item.get("role") == "assistant" else "user",
-                "parts": [{"text": item.get("content", "")}],
-            }
-            for item in messages if item.get("role") in ("user", "assistant")
-        ]
-        payload = {
-            "systemInstruction": {"parts": [{"text": system_text}]},
-            "contents": contents,
-            "generationConfig": {
-                "maxOutputTokens": MAX_TOKENS,
-                "temperature": 0.7,
-            },
-        }
-        request_url = API_URL.format(model=MODEL)
-    else:
-        headers = {
-            "Authorization": f"Bearer {API_KEY}",
-            "Content-Type": "application/json",
-        }
-        if AI_PROVIDER == "openrouter":
-            headers["HTTP-Referer"] = "https://github.com/SmartDeveloper667/Navya-music--fix"
-            headers["X-Title"] = "SMART X MUSIC AI Auto Reply"
-        payload = {
-            "model": MODEL,
-            "messages": messages,
-            "max_tokens": MAX_TOKENS,
-            "temperature": 0.7,
-        }
-        request_url = API_URL
+    headers = {
+        "Authorization": f"Bearer {API_KEY}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": MODEL,
+        "messages": messages,
+        "max_tokens": MAX_TOKENS,
+        "temperature": 0.7,
+    }
 
     async with aiohttp.ClientSession(timeout=timeout) as session:
-        async with session.post(request_url, headers=headers, json=payload) as response:
+        async with session.post(f"{SMART_CHAT_API_URL}/chat", headers=headers, json=payload) as response:
             data = await response.json(content_type=None)
             if not isinstance(data, dict):
-                raise RuntimeError("AI provider returned an invalid response")
+                raise RuntimeError("SMART-CHAT-API returned an invalid response")
             if response.status != 200:
-                error_data = data.get("error") or {}
-                if isinstance(error_data, dict):
-                    detail = error_data.get("message") or error_data.get("status") or data.get("detail") or data.get("message") or "AI provider error"
-                else:
-                    detail = error_data or data.get("detail") or data.get("message") or "AI provider error"
+                detail = data.get("detail") or data.get("error") or "SMART-CHAT-API request failed"
                 raise RuntimeError(f"SMART-CHAT-API HTTP {response.status}: {str(detail)[:180]}")
 
-    if AI_PROVIDER == "gemini":
-        candidates = data.get("candidates") or []
-        first = candidates[0] if candidates and isinstance(candidates[0], dict) else {}
-        content_data = first.get("content") or {}
-        parts = content_data.get("parts") or []
-        answer = "\n".join(
-            part.get("text", "") for part in parts
-            if isinstance(part, dict) and isinstance(part.get("text"), str)
-        )
-    else:
-        choices = data.get("choices") or []
-        first = choices[0] if choices and isinstance(choices[0], dict) else {}
-        message_data = first.get("message") or {}
-        answer = message_data.get("content", "") if isinstance(message_data, dict) else ""
-
+    choices = data.get("choices") or []
+    first = choices[0] if choices and isinstance(choices[0], dict) else {}
+    message_data = first.get("message") or {}
+    answer = message_data.get("content", "") if isinstance(message_data, dict) else ""
     if not isinstance(answer, str) or not answer.strip():
         prompt_feedback = data.get("promptFeedback") or {}
         block_reason = prompt_feedback.get("blockReason") if isinstance(prompt_feedback, dict) else None
