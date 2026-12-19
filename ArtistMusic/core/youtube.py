@@ -797,42 +797,61 @@ class YouTube:
         return fresh
 
     async def _search_text_uncached(self, query: str, cache_key: str) -> Track | None:
-        """Search through SMART MUSIC API first, then fall back to py_yt."""
+        """Search API and YouTube concurrently; use the first successful result."""
         search_started = time.monotonic()
-        items = []
 
-        # The API endpoint returns the same compact result shape used below.
+        async def _search_api():
+            if not (self.enable_api and self.api_url and self.artistbots_key):
+                return []
+            params = {"q": query, "limit": 1, "api_key": self.artistbots_key}
+            timeout = aiohttp.ClientTimeout(total=min(float(self.api_timeout), 8.0))
+            async with aiohttp.ClientSession() as session:
+                async with session.get(
+                    f"{self.api_url.rstrip('/')}/search",
+                    params=params,
+                    timeout=timeout,
+                ) as response:
+                    if response.status != 200:
+                        logger.warning(f"⚠️ [SEARCH API] HTTP {response.status}")
+                        return []
+                    payload = await response.json(content_type=None)
+                    return (payload.get("result") or []) if isinstance(payload, dict) else []
+
+        async def _search_youtube():
+            results = await VideosSearch(query, limit=1).next()
+            return (results or {}).get("result") or []
+
+        # Start both providers together so a slow API cannot delay YouTube results.
+        tasks = [asyncio.create_task(_search_youtube())]
         if self.enable_api and self.api_url and self.artistbots_key:
-            try:
-                params = {"q": query, "limit": 1, "api_key": self.artistbots_key}
-                timeout = aiohttp.ClientTimeout(total=min(float(self.api_timeout), 8.0))
-                async with aiohttp.ClientSession() as session:
-                    async with session.get(
-                        f"{self.api_url.rstrip('/')}/search",
-                        params=params,
-                        timeout=timeout,
-                    ) as response:
-                        if response.status == 200:
-                            payload = await response.json(content_type=None)
-                            if isinstance(payload, dict):
-                                items = payload.get("result") or []
-                        else:
-                            logger.warning(
-                                f"⚠️ [SEARCH API] HTTP {response.status}; falling back to YouTube search"
-                            )
-            except Exception as e:
-                logger.warning(
-                    f"⚠️ [SEARCH API] {type(e).__name__}; falling back to YouTube search"
-                )
+            tasks.append(asyncio.create_task(_search_api()))
 
-        # Keep the existing provider as a fallback so API outages don't break /play.
+        items = []
+        pending = set(tasks)
+        try:
+            while pending and not items:
+                done, pending = await asyncio.wait(
+                    pending, return_when=asyncio.FIRST_COMPLETED
+                )
+                for task in done:
+                    try:
+                        candidate = task.result()
+                        if candidate:
+                            items = candidate
+                            break
+                    except Exception as e:
+                        provider = "SEARCH API" if task is tasks[-1] and len(tasks) > 1 else "YouTube"
+                        logger.warning(f"⚠️ [{provider}] search failed: {type(e).__name__}")
+        finally:
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+
+        elapsed = time.monotonic() - search_started
+        logger.info(f"⏱️ [YOUTUBE SEARCH] Completed in {elapsed:.2f}s")
         if not items:
-            try:
-                results = await VideosSearch(query, limit=1).next()
-                items = (results or {}).get("result") or []
-            except Exception as e:
-                logger.warning(f"⚠️ YouTube search failed for '{query}': {e}")
-                return None
+            return None
 
         elapsed = time.monotonic() - search_started
         logger.info(f"⏱️ [YOUTUBE SEARCH] Completed in {elapsed:.2f}s")
