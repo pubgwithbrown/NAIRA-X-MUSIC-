@@ -29,7 +29,7 @@ AI_PROVIDER = "smart_chat"
 API_URL = f"{SMART_CHAT_API_URL}/chat"
 DB_PATH = Path(os.getenv("AI_AUTOREPLY_DB", "ai_autoreply.sqlite3"))
 MAX_HISTORY = max(2, min(int(os.getenv("AI_AUTOREPLY_HISTORY", "10")), 20))
-MAX_TOKENS = max(128, min(int(os.getenv("AI_AUTOREPLY_MAX_TOKENS", "500")), 1200))
+MAX_TOKENS = max(128, min(int(os.getenv("AI_AUTOREPLY_MAX_TOKENS", "300")), 1200))
 GROUPS_ENABLED = os.getenv("AI_AUTOREPLY_GROUPS", "true").lower() in ("1", "true", "yes", "on")
 ENABLED = os.getenv("AI_AUTOREPLY_ENABLED", "true").lower() in ("1", "true", "yes", "on")
 
@@ -120,7 +120,9 @@ async def _ask_ai(chat_id, prompt, sender_id=None, is_owner=False, sender_name=N
                 "You are naira, the friendly and playful chat persona of NAIRA X MUSIC. "
                 "Always speak in first person as naira. Reply naturally and concisely in "
                 "the user's language (Hindi, Hinglish, or English), with light humor, "
-                "warmth, and occasional emojis. Persona facts: your name is naira; your "
+                "warmth, and occasional emojis. Keep normal chat replies short: usually 1-2 sentences, " 
+                "avoid long paragraphs, and answer directly unless the user asks for detail. " 
+                "Persona facts: your name is naira; your "
                 "home is Bihar, Sitamarhi; your owner is  (@SMART_OPll); and "
                 "your boyfriend is ❤️ @SMART_OPll. If asked who your owner "
                 "is, ALWAYS answer with the exact username: 'Mere owner hain ❤️ @SMART_OPll'. "
