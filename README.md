@@ -397,7 +397,7 @@ docker run -d --env-file .env --name artistmusic artistmusic
 
 <br>
 
-## 〔 ✦ 〕 AI Auto Reply\n\nSet `OPENROUTER_API_KEY` in Railway Variables to enable the optional AI plugin. It runs inside the existing Pyrogram client and does not replace or modify the music playback engine. Private incoming text and stickers receive AI replies with per-chat conversation memory. Group replies are off by default; set `AI_AUTOREPLY_GROUPS=true` to reply only when the bot is mentioned or a message is replied to.\n\nOwner commands: `/aion`, `/aioff`, and `/aiclear` (clears memory for the current chat). AI requests use OpenRouter and may incur provider charges.\n\n## 〔 ✦ 〕 Group Manager, Tag & Sticker Tools
+## 〔 ✦ 〕 AI Auto Reply\n\nAI auto-replies connect through your separate SMART-CHAT-API service using `SMART_CHAT_API_URL` and `SMART_CHAT_API_KEY`. The Naira Music service does not need `GEMINI_API_KEY`. The SMART-CHAT-API backend currently requires its own `GEMINI_API_KEY` in that backend's Railway Variables. Owner commands: `/aion`, `/aioff`, `/aiclear`, and `/aitest`.\n\n## 〔 ✦ 〕 Group Manager, Tag & Sticker Tools
 
 <table>
 <tr>
