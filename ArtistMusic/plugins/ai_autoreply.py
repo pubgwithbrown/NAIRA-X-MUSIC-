@@ -25,6 +25,8 @@ log = logging.getLogger("SMART_X_MUSIC.ai_autoreply")
 SMART_CHAT_API_URL = os.getenv("SMART_CHAT_API_URL", "https://smart-chat-api-production.up.railway.app").strip().rstrip("/")
 MODEL = os.getenv("SMART_CHAT_MODEL", "gemini")
 API_KEY = os.getenv("SMART_CHAT_API_KEY", "").strip()
+AI_PROVIDER = "smart_chat"
+API_URL = f"{SMART_CHAT_API_URL}/chat"
 DB_PATH = Path(os.getenv("AI_AUTOREPLY_DB", "ai_autoreply.sqlite3"))
 MAX_HISTORY = max(2, min(int(os.getenv("AI_AUTOREPLY_HISTORY", "10")), 20))
 MAX_TOKENS = max(128, min(int(os.getenv("AI_AUTOREPLY_MAX_TOKENS", "500")), 1200))
@@ -234,7 +236,7 @@ async def _ask_ai(chat_id, prompt, sender_id=None, is_owner=False, sender_name=N
                     detail = error_data.get("message") or error_data.get("status") or data.get("detail") or data.get("message") or "AI provider error"
                 else:
                     detail = error_data or data.get("detail") or data.get("message") or "AI provider error"
-                raise RuntimeError(f"Gemini free-tier HTTP {response.status}: {str(detail)[:180]}")
+                raise RuntimeError(f"SMART-CHAT-API HTTP {response.status}: {str(detail)[:180]}")
 
     if AI_PROVIDER == "gemini":
         candidates = data.get("candidates") or []
@@ -494,20 +496,21 @@ async def ai_auto_reply(_, message: types.Message):
         except Exception as exc:
             error_text = str(exc)
             if any(code in error_text for code in (
-                "Gemini free-tier HTTP 429",
-                "Gemini free-tier HTTP 402",
-                "Gemini free-tier HTTP 403",
+                "SMART-CHAT-API HTTP 429",
+                "SMART-CHAT-API HTTP 402",
+                "SMART-CHAT-API HTTP 403",
+                "SMART-CHAT-API HTTP 503",
             )):
                 _credits_exhausted = True
                 log.warning(
-                    "AI auto-reply paused: Gemini free-tier quota/access unavailable. "
-                    "No paid fallback was attempted."
+                    "AI auto-reply paused: SMART-CHAT-API reports its Gemini backend is unavailable or quota-limited. "
+                    "No paid fallback is configured."
                 )
-            elif "Gemini free-tier HTTP 401" in error_text:
+            elif "SMART-CHAT-API HTTP 401" in error_text:
                 _auth_failed = True
                 log.warning(
-                    "AI auto-reply paused: Gemini rejected the key. "
-                    "Check GEMINI_API_KEY and free-tier project eligibility."
+                    "AI auto-reply paused: SMART-CHAT-API rejected the bot key. "
+                    "Check SMART_CHAT_API_KEY in Railway Variables."
                 )
             else:
                 log.warning("AI auto-reply failed in chat %s: %s", chat_id, exc)
@@ -536,14 +539,14 @@ async def ai_autoreply_test(_, message: types.Message):
     """Owner-only direct provider test with a readable diagnostic."""
     global _credits_exhausted, _auth_failed
     if not API_KEY:
-        await message.reply_text("❌ GEMINI_API_KEY is missing in Railway Variables. Free-only mode does not use paid providers.")
+        await message.reply_text("❌ SMART_CHAT_API_KEY is missing in Railway Variables.")
         return
     try:
         answer = await _ask_ai(message.chat.id, "Reply with exactly: AI TEST OK")
         _credits_exhausted = False
         _auth_failed = False
         await message.reply_text(
-            f"✅ Gemini API connection works (free-only mode).\n\n"
+            f"✅ SMART-CHAT-API connection works.\n\n"
             f"Model: {MODEL}\n"
             f"AI response: {answer[:1000]}"
         )
@@ -552,13 +555,13 @@ async def ai_autoreply_test(_, message: types.Message):
         await message.reply_text(
             "❌ AI provider test failed.\n"
             f"Reason: {str(exc)[:700]}\n\n"
-            "Check GEMINI_API_KEY, model access, and whether this Google AI Studio project has free-tier access. No paid fallback is configured."
+            "Check SMART_CHAT_API_URL, SMART_CHAT_API_KEY, and the SMART-CHAT-API /health status."
         )
 
 
 if not API_KEY:
     log.warning(
-        "AI auto-reply plugin loaded but is inactive: set GEMINI_API_KEY in Railway Variables (free-only mode)."
+        "AI auto-reply plugin loaded but is inactive: set SMART_CHAT_API_KEY in Railway Variables."
     )
 else:
     log.info(
