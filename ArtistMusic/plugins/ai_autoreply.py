@@ -22,14 +22,9 @@ from ArtistMusic import app, config
 
 log = logging.getLogger("SMART_X_MUSIC.ai_autoreply")
 
-# FREE-ONLY MODE: use Gemini API only; never auto-fallback to Mistral/OpenRouter.
-# Keep this key on an eligible free-tier Google AI Studio project.
-AI_PROVIDER = "gemini"
-API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
-API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-if API_KEY.lower().startswith("bearer "):
-    API_KEY = API_KEY[7:].strip()
+SMART_CHAT_API_URL = os.getenv("SMART_CHAT_API_URL", "https://smart-chat-api-production.up.railway.app").strip().rstrip("/")
+MODEL = os.getenv("SMART_CHAT_MODEL", "gemini")
+API_KEY = os.getenv("SMART_CHAT_API_KEY", "").strip()
 DB_PATH = Path(os.getenv("AI_AUTOREPLY_DB", "ai_autoreply.sqlite3"))
 MAX_HISTORY = max(2, min(int(os.getenv("AI_AUTOREPLY_HISTORY", "10")), 20))
 MAX_TOKENS = max(128, min(int(os.getenv("AI_AUTOREPLY_MAX_TOKENS", "500")), 1200))
