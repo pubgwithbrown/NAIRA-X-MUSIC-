@@ -74,7 +74,7 @@ def _save(chat_id, role, content):
 
 
 
-async def _ask_ai(chat_id, prompt):
+async def _ask_ai(chat_id, prompt, profile_name=None):
     messages = [
         {
             "role": "system",
@@ -96,7 +96,18 @@ async def _ask_ai(chat_id, prompt):
             ),
         }
     ]
-    # Supply a fresh India clock reading on every reply so Navya can answer time questions accurately.
+    # Give the AI the current sender's Telegram profile name on every message.
+    # This is the visible Telegram name, not a legal/private identity.
+    if profile_name:
+        messages.append({
+            "role": "system",
+            "content": (
+                f"Current message sender's Telegram profile name is: {profile_name}. "
+                "When the sender asks their name or who they are, answer using this exact profile name. "
+                "Do not call them by another user's name and do not guess."
+            ),
+        })
+    # Supply a fresh India clock reading on every reply so Naira can answer time questions accurately.
     now_ist = datetime.now(ZoneInfo("Asia/Kolkata"))
     messages.append({
         "role": "system",
@@ -416,7 +427,8 @@ async def ai_auto_reply(_, message: types.Message):
 
     async with lock:
         try:
-            answer = await _ask_ai(chat_id, text)
+            profile_name = _remember_telegram_user(message.from_user)
+            answer = await _ask_ai(chat_id, text, profile_name)
             _save(chat_id, "user", text)
             _save(chat_id, "assistant", answer)
             await _send_reply_with_premium_emoji(message, answer)
