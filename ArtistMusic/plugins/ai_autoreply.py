@@ -234,6 +234,10 @@ async def _send_reply_with_premium_emoji(message, answer):
             async with session.post(url, json=payload) as response:
                 result = await response.json(content_type=None)
                 if response.status == 200 and isinstance(result, dict) and result.get("ok"):
+                    sent = result.get("result") or {}
+                    entities = sent.get("entities") or []
+                    confirmed = any(e.get("type") == "custom_emoji" for e in entities if isinstance(e, dict))
+                    log.info("Premium emoji send: requested=%s confirmed=%s", bool(custom_emoji_id), confirmed)
                     return
                 description = result.get("description", "Telegram rejected custom emoji") if isinstance(result, dict) else "Invalid Telegram response"
                 log.info("Premium emoji unavailable; using standard emoji fallback: %s", str(description)[:160])
