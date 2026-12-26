@@ -193,40 +193,31 @@ async def _verified_premium_emojis():
 
 
 async def _send_reply_with_premium_emoji(message, answer):
-    """Send an AI reply with a Telegram-verified animated custom emoji."""
+    # Never deliberately substitute a standard emoji in AI replies.
+    answer = re.sub(
+        r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D\u20E3\u2B50\u2764]",
+        "", answer
+    ).strip() or "Haan, bolo!"
     available = await _verified_premium_emojis()
     if not available:
-        log.warning("No verified custom emoji IDs are available; sending normal emoji fallback.")
-        fallback = "💖"
-        custom_emoji_id = None
-    else:
-        fallback, custom_emoji_id = random.choice(available)
+        log.warning("No custom emoji available; sending text only.")
+        await message.reply_text(answer, quote=True, parse_mode=None)
+        return
 
-    text = f"{answer.rstrip()} {fallback}"
-    offset = len((answer.rstrip() + " ").encode("utf-16-le")) // 2
+    fallback, custom_emoji_id = random.choice(available)
+    text = f"{answer} {fallback}"
+    offset = len((answer + " ").encode("utf-16-le")) // 2
     length = len(fallback.encode("utf-16-le")) // 2
-
     payload = {
         "chat_id": message.chat.id,
         "text": text,
-        "entities": ([{
-            "type": "custom_emoji",
-            "offset": offset,
-            "length": length,
-            "custom_emoji_id": custom_emoji_id,
-        }] if custom_emoji_id else []),
-        "reply_parameters": {
-            "message_id": message.id,
-            "allow_sending_without_reply": True,
-        },
+        "entities": [{"type": "custom_emoji", "offset": offset,
+                      "length": length, "custom_emoji_id": custom_emoji_id}],
+        "reply_parameters": {"message_id": message.id, "allow_sending_without_reply": True},
         "link_preview_options": {"is_disabled": True},
     }
     if getattr(message, "message_thread_id", None):
         payload["message_thread_id"] = message.message_thread_id
-
-    # Bot API 9.4 allows custom emoji in direct messages, groups and
-    # supergroups when the bot owner's Telegram account has Premium.
-    # If that requirement is not met, use the ordinary emoji fallback.
     url = f"https://api.telegram.org/bot{config.BOT_TOKEN}/sendMessage"
     timeout = aiohttp.ClientTimeout(total=15, connect=5)
     try:
@@ -234,22 +225,14 @@ async def _send_reply_with_premium_emoji(message, answer):
             async with session.post(url, json=payload) as response:
                 result = await response.json(content_type=None)
                 if response.status == 200 and isinstance(result, dict) and result.get("ok"):
-                    sent = result.get("result") or {}
-                    entities = sent.get("entities") or []
+                    entities = (result.get("result") or {}).get("entities") or []
                     confirmed = any(e.get("type") == "custom_emoji" for e in entities if isinstance(e, dict))
-                    log.info("Premium emoji send: requested=%s confirmed=%s", bool(custom_emoji_id), confirmed)
+                    log.info("Premium emoji send: requested=True confirmed=%s", confirmed)
                     return
-                description = result.get("description", "Telegram rejected custom emoji") if isinstance(result, dict) else "Invalid Telegram response"
-                log.info("Premium emoji unavailable; using standard emoji fallback: %s", str(description)[:160])
-    except Exception as exc:
-        log.info("Premium emoji send unavailable; using standard emoji fallback: %s", str(exc)[:160])
-
-    await app.send_message(
-        chat_id=message.chat.id,
-        text=text,
-        reply_to_message_id=message.id,
-        disable_web_page_preview=True,
-    )
+                log.warning("Custom emoji rejected; sending text only.")
+    except Exception:
+        log.warning("Custom emoji send failed; sending text only.")
+    await message.reply_text(answer, quote=True, parse_mode=None)
 
 
 async def _mentions_other_user(message, text):
