@@ -16,11 +16,13 @@
 # ==========================================================
 
 import asyncio
+import hmac
 import importlib
+import json
 import os
 import sys
 import threading
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 from pyrogram import idle
 from pyrogram.errors import FloodWait
@@ -74,10 +76,16 @@ BOT_COMMANDS = [
     BotCommand("aioff", "Disable AI auto replies (owner)"),
     BotCommand("aiclear", "Clear AI memory in this chat (owner)"),
     BotCommand("aitest", "Test AI provider connection (owner)"),
+    BotCommand("secretary_on", "Enable Telegram Business auto replies (owner)"),
+    BotCommand("secretary_off", "Pause Telegram Business auto replies (owner)"),
+    BotCommand("secretary_status", "Show Telegram Business Secretary status (owner)"),
 ]
 
 
-# HTTP Server for Render health checks
+# HTTP Server for Render/Railway health checks and Telegram Business webhooks
+_HTTP_LOOP = None
+
+
 class HealthCheckHandler(BaseHTTPRequestHandler):
     """Simple HTTP handler for Render health checks"""
     
@@ -88,20 +96,65 @@ class HealthCheckHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b'Bot is running')
     
+    def do_POST(self):
+        """Receive authenticated Telegram Business webhook updates."""
+        if self.path.split("?", 1)[0] != "/telegram/business":
+            self.send_error(404)
+            return
+
+        expected = os.environ.get("TELEGRAM_BUSINESS_WEBHOOK_SECRET", "").strip()
+        supplied = self.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+        if not expected or not hmac.compare_digest(supplied, expected):
+            self.send_error(403)
+            return
+
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > 1_048_576:
+                self.send_error(413)
+                return
+            update = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(update, dict):
+                self.send_error(400)
+                return
+        except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+            self.send_error(400)
+            return
+
+        loop = _HTTP_LOOP
+        if loop is None or not loop.is_running():
+            self.send_error(503)
+            return
+
+        try:
+            from ArtistMusic.plugins.business_secretary import process_business_update
+            future = asyncio.run_coroutine_threadsafe(process_business_update(update), loop)
+            processed = future.result(timeout=55)
+        except Exception:
+            logger.exception("Telegram Business webhook processing failed.")
+            self.send_error(500)
+            return
+
+        self.send_response(200 if processed else 500)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(b"OK" if processed else b"Retry")
+
     def log_message(self, format, *args):
-        """Suppress log messages to keep console clean"""
+        """Suppress health/webhook request logs to keep console clean"""
         pass
 
 
 def run_http_server():
     """Run a simple HTTP server for Render health checks"""
     port = int(os.environ.get("PORT", 8000))
-    server = HTTPServer(('0.0.0.0', port), HealthCheckHandler)
+    server = ThreadingHTTPServer(('0.0.0.0', port), HealthCheckHandler)
     logger.info(f"🌐 HTTP health check server started on port {port}")
     server.serve_forever()
 
 
 async def main():
+    global _HTTP_LOOP
     try:
         # Step 1: Validate required environment variables
         try:
@@ -111,6 +164,7 @@ async def main():
             return
 
         # Step 2: Start HTTP server in a separate thread (for Render)
+        _HTTP_LOOP = asyncio.get_running_loop()
         http_thread = threading.Thread(target=run_http_server, daemon=True)
         http_thread.start()
         logger.info("🌐 HTTP server thread started for Render health checks")
@@ -159,6 +213,13 @@ async def main():
             logger.error("Backup membership gate validation hook failed: %s", e, exc_info=True)
 
         logger.info(f"🔌 Loaded {len(all_modules) + len(artistbots_modules)} plugin modules.")
+
+        # Register Telegram Business updates only when the Railway webhook variables are configured.
+        try:
+            from ArtistMusic.plugins.business_secretary import configure_business_webhook
+            await configure_business_webhook()
+        except Exception as e:
+            logger.error("Business Secretary webhook setup failed: %s", e, exc_info=True)
 
         # Set Telegram command menu
         try:
