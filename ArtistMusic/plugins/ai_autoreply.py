@@ -156,6 +156,7 @@ async def _ask_ai(chat_id, prompt, profile_name=None):
 PREMIUM_EMOJI_PACKS = (
     "Papahuteri_by_TgEmojis_bot",
     "WizardOP_by_TgEmojis_bot",
+    "LoveDayEmoji",
 )
 _verified_premium_emoji_cache = None
 _emoji_cache_time = 0.0
