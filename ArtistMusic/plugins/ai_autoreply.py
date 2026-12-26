@@ -228,6 +228,15 @@ async def _send_reply_with_premium_emoji(message, answer):
                     entities = (result.get("result") or {}).get("entities") or []
                     confirmed = any(e.get("type") == "custom_emoji" for e in entities if isinstance(e, dict))
                     log.info("Premium emoji send: requested=True confirmed=%s", confirmed)
+                    if not confirmed:
+                        sent = result.get("result") or {}
+                        if sent.get("message_id"):
+                            async with session.post(
+                                f"https://api.telegram.org/bot{config.BOT_TOKEN}/editMessageText",
+                                json={"chat_id": message.chat.id, "message_id": sent["message_id"], "text": answer}
+                            ) as edit_response:
+                                if edit_response.status != 200:
+                                    log.warning("Could not remove unconfirmed emoji.")
                     return
                 log.warning("Custom emoji rejected; sending text only.")
     except Exception:
