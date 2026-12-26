@@ -83,8 +83,8 @@ async def _ask_ai(chat_id, prompt, profile_name=None):
                 "IMPORTANT: Keep ordinary chat replies VERY SHORT: usually one natural sentence, ideally under 15 words. "
                 "For simple reactions, greetings, or emotional messages, reply in 3-10 words. Never send long paragraphs, "
                 "poetic speeches, summaries, or unnecessary explanations in casual chat. Do not repeat the user's message. "
-                "Do not add invitations like 'I am always here' unless the user asks. Use at most one fitting emoji, "
-                "and do not force an emoji. Give longer answers ONLY when the user asks for details, instructions, "
+                "Do not add invitations like 'I am always here' unless the user asks. Do not include any emoji, emoticons, or decorative symbols in your reply; the bot adds custom emoji separately. "
+                "Give longer answers ONLY when the user asks for details, instructions, "
                 "or technical help; then use clear concise steps. Understand follow-ups from recent chat history. "
                 "Ask only one short clarification when truly needed. Be warm, respectful, honest, and non-repetitive. "
                 "Never invent facts or memories, and never claim to be human. "
@@ -238,7 +238,7 @@ async def _send_reply_with_premium_emoji(message, answer):
                                 if edit_response.status != 200:
                                     log.warning("Could not remove unconfirmed emoji.")
                     return
-                log.warning("Custom emoji rejected; sending text only.")
+                log.warning("Custom emoji rejected (HTTP %s); sending text only.", response.status)
     except Exception:
         log.warning("Custom emoji send failed; sending text only.")
     await message.reply_text(answer, quote=True, parse_mode=None)
