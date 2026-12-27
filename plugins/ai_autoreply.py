@@ -203,59 +203,52 @@ _verified_premium_emoji_cache = None
 
 
 async def _send_reply_with_premium_emoji(message, answer):
-    """Send an AI reply with a Telegram-verified animated custom emoji."""
+    """Send the reply through Pyrogram with a Telegram custom-emoji entity."""
     available = await _verified_premium_emojis()
     if not available:
-        log.warning("No verified custom emoji IDs are available; sending normal emoji fallback.")
-        fallback = "💖"
-        custom_emoji_id = None
-    else:
-        fallback, custom_emoji_id = random.choice(available)
+        log.error("No Telegram-verified custom emoji IDs are available; sending text without a fake Premium emoji.")
+        await app.send_message(
+            chat_id=message.chat.id,
+            text=answer.rstrip(),
+            reply_to_message_id=message.id,
+            parse_mode=None,
+            disable_web_page_preview=True,
+        )
+        return
 
-    text = f"{answer.rstrip()} {fallback}"
-    offset = len((answer.rstrip() + " ").encode("utf-16-le")) // 2
+    fallback, custom_emoji_id = random.choice(available)
+    clean_answer = answer.rstrip()
+    text = f"{clean_answer} {fallback}"
+    offset = len((clean_answer + " ").encode("utf-16-le")) // 2
     length = len(fallback.encode("utf-16-le")) // 2
 
-    payload = {
-        "chat_id": message.chat.id,
-        "text": text,
-        "entities": ([{
-            "type": "custom_emoji",
-            "offset": offset,
-            "length": length,
-            "custom_emoji_id": custom_emoji_id,
-        }] if custom_emoji_id else []),
-        "reply_parameters": {
-            "message_id": message.id,
-            "allow_sending_without_reply": True,
-        },
-        "link_preview_options": {"is_disabled": True},
-    }
-    if getattr(message, "message_thread_id", None):
-        payload["message_thread_id"] = message.message_thread_id
-
-    # Bot API 9.4 allows custom emoji in direct messages, groups and
-    # supergroups when the bot owner's Telegram account has Premium.
-    # If that requirement is not met, use the ordinary emoji fallback.
-    url = f"https://api.telegram.org/bot{config.BOT_TOKEN}/sendMessage"
-    timeout = aiohttp.ClientTimeout(total=15, connect=5)
-    try:
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.post(url, json=payload) as response:
-                result = await response.json(content_type=None)
-                if response.status == 200 and isinstance(result, dict) and result.get("ok"):
-                    return
-                description = result.get("description", "Telegram rejected custom emoji") if isinstance(result, dict) else "Invalid Telegram response"
-                log.info("Premium emoji unavailable; using standard emoji fallback: %s", str(description)[:160])
-    except Exception as exc:
-        log.info("Premium emoji send unavailable; using standard emoji fallback: %s", str(exc)[:160])
-
-    await app.send_message(
-        chat_id=message.chat.id,
-        text=text,
-        reply_to_message_id=message.id,
-        disable_web_page_preview=True,
+    entity = types.MessageEntity(
+        type=types.MessageEntityType.CUSTOM_EMOJI,
+        offset=offset,
+        length=length,
+        custom_emoji_id=custom_emoji_id,
     )
+    try:
+        # Use Pyrogram's MTProto send path so the custom-emoji entity is
+        # serialized natively instead of passing a raw Bot API JSON payload.
+        await app.send_message(
+            chat_id=message.chat.id,
+            text=text,
+            entities=[entity],
+            reply_to_message_id=message.id,
+            parse_mode=None,
+            disable_web_page_preview=True,
+        )
+        log.info("Sent verified Premium custom emoji %s in chat %s", custom_emoji_id, message.chat.id)
+    except Exception:
+        log.exception("Pyrogram rejected Premium custom emoji %s; sending text-only reply", custom_emoji_id)
+        await app.send_message(
+            chat_id=message.chat.id,
+            text=clean_answer,
+            reply_to_message_id=message.id,
+            parse_mode=None,
+            disable_web_page_preview=True,
+        )
 
 
 async def _mentions_other_user(message, text):
