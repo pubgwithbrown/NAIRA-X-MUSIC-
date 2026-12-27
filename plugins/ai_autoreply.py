@@ -152,20 +152,103 @@ async def _ask_ai(chat_id, prompt, sender_name=None):
     return answer.strip()[:4000]
 
 
-# Use ordinary Unicode emojis for AI replies.
-# These are regular text characters, not Telegram custom-emoji entities,
-# so they remain visible in chats without Premium/custom-emoji support.
-REPLY_EMOJIS = ["❤️", "💖", "🥰", "😘", "😂", "😊", "💕", "✨", "🤗", "😍"]
+# Public Telegram custom-emoji IDs from established animated emoji packs.
+# The plain Unicode fallback is included so replies still work if the bot owner
+# does not have Telegram Premium or Telegram rejects custom emoji in this chat.
+PREMIUM_EMOJIS = [
+    ("❤️", "4947702746175243081"),
+    ("💖", "5303310030940952439"),
+    ("💋", "5217658530403733500"),
+    ("💞", "5220069080798611448"),
+    ("🔥", "4945199325702521691"),
+    ("😁", "4947572995213230802"),
+    ("😱", "4936254678351479483"),
+    ("😢", "4944975510661759687"),
+]
+
+
+async def _verified_premium_emojis():
+    """Return only custom emoji IDs Telegram confirms and whose alt matches."""
+    global _verified_premium_emoji_cache
+    if _verified_premium_emoji_cache is not None:
+        return _verified_premium_emoji_cache
+
+    verified = []
+    url = f"https://api.telegram.org/bot{config.BOT_TOKEN}/getCustomEmojiStickers"
+    timeout = aiohttp.ClientTimeout(total=20, connect=5)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        for fallback, custom_emoji_id in PREMIUM_EMOJIS:
+            try:
+                async with session.post(
+                    url, json={"custom_emoji_ids": [custom_emoji_id]}
+                ) as response:
+                    result = await response.json(content_type=None)
+                if response.status == 200 and isinstance(result, dict) and result.get("ok"):
+                    stickers = result.get("result") or []
+                    if stickers and stickers[0].get("emoji") == fallback:
+                        verified.append((fallback, custom_emoji_id))
+                    else:
+                        log.warning("Custom emoji ID did not match its fallback emoji; skipping it.")
+                else:
+                    description = result.get("description", "Telegram rejected custom emoji lookup") if isinstance(result, dict) else "Invalid Telegram response"
+                    log.warning("Custom emoji lookup failed: %s", str(description)[:160])
+            except Exception as exc:
+                log.warning("Custom emoji lookup unavailable: %s", str(exc)[:160])
+
+    _verified_premium_emoji_cache = verified
+    return verified
+
+
+_verified_premium_emoji_cache = None
 
 
 async def _send_reply_with_premium_emoji(message, answer):
-    """Send a normal text reply with one stable Unicode emoji."""
-    clean_answer = answer.rstrip()
-    # Avoid adding a second emoji when the AI already ended with one.
-    if clean_answer and clean_answer[-1] in "❤️💖🥰😘😂😊💕✨🤗😍":
-        text = clean_answer
+    """Send an AI reply with a Telegram-verified animated custom emoji."""
+    available = await _verified_premium_emojis()
+    if not available:
+        log.warning("No verified custom emoji IDs are available; sending normal emoji fallback.")
+        fallback = "💖"
+        custom_emoji_id = None
     else:
-        text = f"{clean_answer} {random.choice(REPLY_EMOJIS)}"
+        fallback, custom_emoji_id = random.choice(available)
+
+    text = f"{answer.rstrip()} {fallback}"
+    offset = len((answer.rstrip() + " ").encode("utf-16-le")) // 2
+    length = len(fallback.encode("utf-16-le")) // 2
+
+    payload = {
+        "chat_id": message.chat.id,
+        "text": text,
+        "entities": ([{
+            "type": "custom_emoji",
+            "offset": offset,
+            "length": length,
+            "custom_emoji_id": custom_emoji_id,
+        }] if custom_emoji_id else []),
+        "reply_parameters": {
+            "message_id": message.id,
+            "allow_sending_without_reply": True,
+        },
+        "link_preview_options": {"is_disabled": True},
+    }
+    if getattr(message, "message_thread_id", None):
+        payload["message_thread_id"] = message.message_thread_id
+
+    # Bot API 9.4 allows custom emoji in direct messages, groups and
+    # supergroups when the bot owner's Telegram account has Premium.
+    # If that requirement is not met, use the ordinary emoji fallback.
+    url = f"https://api.telegram.org/bot{config.BOT_TOKEN}/sendMessage"
+    timeout = aiohttp.ClientTimeout(total=15, connect=5)
+    try:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.post(url, json=payload) as response:
+                result = await response.json(content_type=None)
+                if response.status == 200 and isinstance(result, dict) and result.get("ok"):
+                    return
+                description = result.get("description", "Telegram rejected custom emoji") if isinstance(result, dict) else "Invalid Telegram response"
+                log.info("Premium emoji unavailable; using standard emoji fallback: %s", str(description)[:160])
+    except Exception as exc:
+        log.info("Premium emoji send unavailable; using standard emoji fallback: %s", str(exc)[:160])
 
     await app.send_message(
         chat_id=message.chat.id,
