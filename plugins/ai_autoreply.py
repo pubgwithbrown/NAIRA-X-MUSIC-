@@ -18,7 +18,7 @@ import aiohttp
 from pyrogram import StopPropagation, filters, types
 from pyrogram.enums import ChatType
 
-from ArtistMusic import app, config, userbot
+from ArtistMusic import app, config
 
 log = logging.getLogger("ArtistMusic.ai_autoreply")
 
@@ -202,83 +202,61 @@ async def _verified_premium_emojis():
 _verified_premium_emoji_cache = None
 
 
-async def _premium_owner_client():
-    """Return the connected Premium user session belonging to the configured owner."""
-    for client in getattr(userbot, "clients", []):
-        try:
-            if not getattr(client, "is_connected", False):
-                continue
-            me = await client.get_me()
-            if me and me.id == config.OWNER_ID and getattr(me, "is_premium", False):
-                return client
-        except Exception as exc:
-            log.warning("Could not verify an assistant session for Premium replies: %s", str(exc)[:160])
-    return None
-
-
 async def _send_reply_with_premium_emoji(message, answer):
-    """Send custom emoji through the owner's Premium user session when available."""
-    sender = await _premium_owner_client()
-    if sender is None:
-        log.warning(
-            "No connected Premium STRING_SESSION matching OWNER_ID; sending AI reply from the bot account."
-        )
-        await app.send_message(
-            chat_id=message.chat.id,
-            text=answer.rstrip(),
-            reply_to_message_id=message.id,
-            parse_mode=None,
-            disable_web_page_preview=True,
-        )
-        return
-
+    """Send an AI reply with a Telegram-verified animated custom emoji."""
     available = await _verified_premium_emojis()
     if not available:
-        log.error("No Telegram-verified custom emoji IDs are available; sending text without a fake Premium emoji.")
-        await sender.send_message(
-            chat_id=message.chat.id,
-            text=answer.rstrip(),
-            reply_to_message_id=message.id,
-            parse_mode=None,
-            disable_web_page_preview=True,
-        )
-        return
+        log.warning("No verified custom emoji IDs are available; sending normal emoji fallback.")
+        fallback = "💖"
+        custom_emoji_id = None
+    else:
+        fallback, custom_emoji_id = random.choice(available)
 
-    fallback, custom_emoji_id = random.choice(available)
-    clean_answer = answer.rstrip()
-    text = f"{clean_answer} {fallback}"
-    offset = len((clean_answer + " ").encode("utf-16-le")) // 2
+    text = f"{answer.rstrip()} {fallback}"
+    offset = len((answer.rstrip() + " ").encode("utf-16-le")) // 2
     length = len(fallback.encode("utf-16-le")) // 2
-    entity = types.MessageEntity(
-        type=types.MessageEntityType.CUSTOM_EMOJI,
-        offset=offset,
-        length=length,
-        custom_emoji_id=custom_emoji_id,
+
+    payload = {
+        "chat_id": message.chat.id,
+        "text": text,
+        "entities": ([{
+            "type": "custom_emoji",
+            "offset": offset,
+            "length": length,
+            "custom_emoji_id": custom_emoji_id,
+        }] if custom_emoji_id else []),
+        "reply_parameters": {
+            "message_id": message.id,
+            "allow_sending_without_reply": True,
+        },
+        "link_preview_options": {"is_disabled": True},
+    }
+    if getattr(message, "message_thread_id", None):
+        payload["message_thread_id"] = message.message_thread_id
+
+    # Bot API 9.4 allows custom emoji in direct messages, groups and
+    # supergroups when the bot owner's Telegram account has Premium.
+    # If that requirement is not met, use the ordinary emoji fallback.
+    url = f"https://api.telegram.org/bot{config.BOT_TOKEN}/sendMessage"
+    timeout = aiohttp.ClientTimeout(total=15, connect=5)
+    try:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.post(url, json=payload) as response:
+                result = await response.json(content_type=None)
+                if response.status == 200 and isinstance(result, dict) and result.get("ok"):
+                    return
+                description = result.get("description", "Telegram rejected custom emoji") if isinstance(result, dict) else "Invalid Telegram response"
+                log.info("Premium emoji unavailable; using standard emoji fallback: %s", str(description)[:160])
+    except Exception as exc:
+        log.info("Premium emoji send unavailable; using standard emoji fallback: %s", str(exc)[:160])
+
+    await app.send_message(
+        chat_id=message.chat.id,
+        text=text,
+        reply_to_message_id=message.id,
+        disable_web_page_preview=True,
     )
 
-    try:
-        await sender.send_message(
-            chat_id=message.chat.id,
-            text=text,
-            entities=[entity],
-            reply_to_message_id=message.id,
-            parse_mode=None,
-            disable_web_page_preview=True,
-        )
-        log.info(
-            "Sent Premium custom emoji through owner session %s in chat %s",
-            config.OWNER_ID,
-            message.chat.id,
-        )
-    except Exception:
-        log.exception("Owner Premium session rejected custom emoji %s; sending text-only reply", custom_emoji_id)
-        await sender.send_message(
-            chat_id=message.chat.id,
-            text=clean_answer,
-            reply_to_message_id=message.id,
-            parse_mode=None,
-            disable_web_page_preview=True,
-        )
 
 async def _mentions_other_user(message, text):
     """Allow a mention of Navya's own account, but ignore tags of other users."""
