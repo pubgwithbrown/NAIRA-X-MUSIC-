@@ -16,7 +16,7 @@ from pathlib import Path
 
 import aiohttp
 from pyrogram import StopPropagation, filters, types
-from pyrogram.enums import ChatType
+from pyrogram.enums import ChatType, MessageEntityType
 
 from ArtistMusic import app, config
 
@@ -214,7 +214,7 @@ async def _send_reply_with_premium_emoji(message, answer):
     offset = len((clean_answer + " ").encode("utf-16-le")) // 2
     length = len(fallback.encode("utf-16-le")) // 2
     entity = types.MessageEntity(
-        type=types.MessageEntityType.CUSTOM_EMOJI,
+        type=MessageEntityType.CUSTOM_EMOJI,
         offset=offset,
         length=length,
         custom_emoji_id=custom_emoji_id,
