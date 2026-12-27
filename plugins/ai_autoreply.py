@@ -18,7 +18,7 @@ import aiohttp
 from pyrogram import StopPropagation, filters, types
 from pyrogram.enums import ChatType
 
-from ArtistMusic import app, config
+from ArtistMusic import app, config, userbot
 
 log = logging.getLogger("ArtistMusic.ai_autoreply")
 
@@ -202,12 +202,40 @@ async def _verified_premium_emojis():
 _verified_premium_emoji_cache = None
 
 
+async def _premium_owner_client():
+    """Return the connected Premium user session belonging to the configured owner."""
+    for client in getattr(userbot, "clients", []):
+        try:
+            if not getattr(client, "is_connected", False):
+                continue
+            me = await client.get_me()
+            if me and me.id == config.OWNER_ID and getattr(me, "is_premium", False):
+                return client
+        except Exception as exc:
+            log.warning("Could not verify an assistant session for Premium replies: %s", str(exc)[:160])
+    return None
+
+
 async def _send_reply_with_premium_emoji(message, answer):
-    """Send the reply through Pyrogram with a Telegram custom-emoji entity."""
+    """Send custom emoji through the owner's Premium user session when available."""
+    sender = await _premium_owner_client()
+    if sender is None:
+        log.warning(
+            "No connected Premium STRING_SESSION matching OWNER_ID; sending AI reply from the bot account."
+        )
+        await app.send_message(
+            chat_id=message.chat.id,
+            text=answer.rstrip(),
+            reply_to_message_id=message.id,
+            parse_mode=None,
+            disable_web_page_preview=True,
+        )
+        return
+
     available = await _verified_premium_emojis()
     if not available:
         log.error("No Telegram-verified custom emoji IDs are available; sending text without a fake Premium emoji.")
-        await app.send_message(
+        await sender.send_message(
             chat_id=message.chat.id,
             text=answer.rstrip(),
             reply_to_message_id=message.id,
@@ -221,17 +249,15 @@ async def _send_reply_with_premium_emoji(message, answer):
     text = f"{clean_answer} {fallback}"
     offset = len((clean_answer + " ").encode("utf-16-le")) // 2
     length = len(fallback.encode("utf-16-le")) // 2
-
     entity = types.MessageEntity(
         type=types.MessageEntityType.CUSTOM_EMOJI,
         offset=offset,
         length=length,
         custom_emoji_id=custom_emoji_id,
     )
+
     try:
-        # Use Pyrogram's MTProto send path so the custom-emoji entity is
-        # serialized natively instead of passing a raw Bot API JSON payload.
-        await app.send_message(
+        await sender.send_message(
             chat_id=message.chat.id,
             text=text,
             entities=[entity],
@@ -239,17 +265,20 @@ async def _send_reply_with_premium_emoji(message, answer):
             parse_mode=None,
             disable_web_page_preview=True,
         )
-        log.info("Sent verified Premium custom emoji %s in chat %s", custom_emoji_id, message.chat.id)
+        log.info(
+            "Sent Premium custom emoji through owner session %s in chat %s",
+            config.OWNER_ID,
+            message.chat.id,
+        )
     except Exception:
-        log.exception("Pyrogram rejected Premium custom emoji %s; sending text-only reply", custom_emoji_id)
-        await app.send_message(
+        log.exception("Owner Premium session rejected custom emoji %s; sending text-only reply", custom_emoji_id)
+        await sender.send_message(
             chat_id=message.chat.id,
             text=clean_answer,
             reply_to_message_id=message.id,
             parse_mode=None,
             disable_web_page_preview=True,
         )
-
 
 async def _mentions_other_user(message, text):
     """Allow a mention of Navya's own account, but ignore tags of other users."""
