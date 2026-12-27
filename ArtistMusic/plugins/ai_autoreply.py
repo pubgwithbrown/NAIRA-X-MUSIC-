@@ -83,7 +83,7 @@ async def _ask_ai(chat_id, prompt, profile_name=None):
                 "IMPORTANT: Keep ordinary chat replies VERY SHORT: usually one natural sentence, ideally under 15 words. "
                 "For simple reactions, greetings, or emotional messages, reply in 3-10 words. Never send long paragraphs, "
                 "poetic speeches, summaries, or unnecessary explanations in casual chat. Do not repeat the user's message. "
-                "Do not add invitations like 'I am always here' unless the user asks. Do not include any emoji, emoticons, or decorative symbols in your reply; the bot adds custom emoji separately. "
+                "Do not add invitations like 'I am always here' unless the user asks. Do not include emoji, emoticons, or decorative symbols in your reply until a verified custom-emoji pack is configured. "
                 "Give longer answers ONLY when the user asks for details, instructions, "
                 "or technical help; then use clear concise steps. Understand follow-ups from recent chat history. "
                 "Ask only one short clarification when truly needed. Be warm, respectful, honest, and non-repetitive. "
@@ -152,97 +152,15 @@ async def _ask_ai(chat_id, prompt, profile_name=None):
     return answer.strip()[:4000]
 
 
-# Custom emoji packs for AI replies. Telegram returns the real IDs and fallback emoji.
-PREMIUM_EMOJI_PACKS = (
-    "Papahuteri_by_TgEmojis_bot",
-    "WizardOP_by_TgEmojis_bot",
-    "LoveDayEmoji",
-)
-_verified_premium_emoji_cache = None
-_emoji_cache_time = 0.0
-
-
-async def _verified_premium_emojis():
-    global _verified_premium_emoji_cache, _emoji_cache_time
-    import time
-    now = time.monotonic()
-    if _verified_premium_emoji_cache is not None and now - _emoji_cache_time < 3600:
-        return _verified_premium_emoji_cache
-
-    url = f"https://api.telegram.org/bot{config.BOT_TOKEN}/getStickerSet"
-    verified = []
-    timeout = aiohttp.ClientTimeout(total=12, connect=5)
-    async with aiohttp.ClientSession(timeout=timeout) as session:
-        for name in PREMIUM_EMOJI_PACKS:
-            try:
-                async with session.post(url, json={"name": name}) as response:
-                    data = await response.json(content_type=None)
-                    if response.status != 200 or not data.get("ok"):
-                        log.warning("Custom emoji pack lookup failed: %s", name)
-                        continue
-                    for sticker in data["result"].get("stickers", []):
-                        fallback = sticker.get("emoji")
-                        emoji_id = sticker.get("custom_emoji_id")
-                        if fallback and emoji_id:
-                            verified.append((fallback, emoji_id))
-            except Exception:
-                log.warning("Could not load custom emoji pack: %s", name)
-    if verified:
-        _verified_premium_emoji_cache = verified
-        _emoji_cache_time = now
-    return verified
-
-
 async def _send_reply_with_premium_emoji(message, answer):
-    # Never deliberately substitute a standard emoji in AI replies.
-    answer = re.sub(
-        r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D\u20E3\u2B50\u2764]",
-        "", answer
-    ).strip() or "Haan, bolo!"
-    available = await _verified_premium_emojis()
-    if not available:
-        log.warning("No custom emoji available; sending text only.")
-        await message.reply_text(answer, quote=True, parse_mode=None)
-        return
-
-    fallback, custom_emoji_id = random.choice(available)
-    text = f"{answer} {fallback}"
-    offset = len((answer + " ").encode("utf-16-le")) // 2
-    length = len(fallback.encode("utf-16-le")) // 2
-    payload = {
-        "chat_id": message.chat.id,
-        "text": text,
-        "entities": [{"type": "custom_emoji", "offset": offset,
-                      "length": length, "custom_emoji_id": custom_emoji_id}],
-        "reply_parameters": {"message_id": message.id, "allow_sending_without_reply": True},
-        "link_preview_options": {"is_disabled": True},
-    }
-    if getattr(message, "message_thread_id", None):
-        payload["message_thread_id"] = message.message_thread_id
-    url = f"https://api.telegram.org/bot{config.BOT_TOKEN}/sendMessage"
-    timeout = aiohttp.ClientTimeout(total=15, connect=5)
-    try:
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.post(url, json=payload) as response:
-                result = await response.json(content_type=None)
-                if response.status == 200 and isinstance(result, dict) and result.get("ok"):
-                    entities = (result.get("result") or {}).get("entities") or []
-                    confirmed = any(e.get("type") == "custom_emoji" for e in entities if isinstance(e, dict))
-                    log.info("Premium emoji send: requested=True confirmed=%s", confirmed)
-                    if not confirmed:
-                        sent = result.get("result") or {}
-                        if sent.get("message_id"):
-                            async with session.post(
-                                f"https://api.telegram.org/bot{config.BOT_TOKEN}/editMessageText",
-                                json={"chat_id": message.chat.id, "message_id": sent["message_id"], "text": answer}
-                            ) as edit_response:
-                                if edit_response.status != 200:
-                                    log.warning("Could not remove unconfirmed emoji.")
-                    return
-                log.warning("Custom emoji rejected (HTTP %s); sending text only.", response.status)
-    except Exception:
-        log.warning("Custom emoji send failed; sending text only.")
-    await message.reply_text(answer, quote=True, parse_mode=None)
+    """Send the AI reply as plain text until verified pack emoji IDs are supplied."""
+    await app.send_message(
+        chat_id=message.chat.id,
+        text=answer.strip() or "Haan, bolo!",
+        reply_to_message_id=message.id,
+        parse_mode=None,
+        disable_web_page_preview=True,
+    )
 
 
 async def _mentions_other_user(message, text):
