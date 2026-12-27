@@ -152,15 +152,92 @@ async def _ask_ai(chat_id, prompt, profile_name=None):
     return answer.strip()[:4000]
 
 
+# The exact Telegram custom-emoji pack supplied by the owner.
+PREMIUM_EMOJI_PACK_NAME = "Papahuteri_by_TgEmojis_bot"
+_verified_premium_emoji_cache = None
+_emoji_cache_time = 0.0
+
+
+async def _verified_premium_emojis():
+    """Load only real custom emoji IDs from the requested Telegram emoji pack."""
+    global _verified_premium_emoji_cache, _emoji_cache_time
+    import time
+
+    now = time.monotonic()
+    if _verified_premium_emoji_cache is not None and now - _emoji_cache_time < 3600:
+        return _verified_premium_emoji_cache
+
+    url = f"https://api.telegram.org/bot{config.BOT_TOKEN}/getStickerSet"
+    timeout = aiohttp.ClientTimeout(total=15, connect=5)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with session.post(url, json={"name": PREMIUM_EMOJI_PACK_NAME}) as response:
+            data = await response.json(content_type=None)
+
+    if not isinstance(data, dict) or not data.get("ok"):
+        description = data.get("description", "Telegram could not load the emoji pack") if isinstance(data, dict) else "Invalid Telegram response"
+        log.warning("Papahuteri emoji pack lookup failed: %s", str(description)[:180])
+        return []
+
+    verified = []
+    for sticker in (data.get("result") or {}).get("stickers", []):
+        fallback = sticker.get("emoji")
+        emoji_id = sticker.get("custom_emoji_id")
+        if fallback and emoji_id:
+            verified.append((fallback, str(emoji_id)))
+
+    _verified_premium_emoji_cache = verified
+    _emoji_cache_time = now
+    log.info("Loaded %s custom emojis from Papahuteri pack", len(verified))
+    return verified
+
+
 async def _send_reply_with_premium_emoji(message, answer):
-    """Send the AI reply as plain text until verified pack emoji IDs are supplied."""
-    await app.send_message(
-        chat_id=message.chat.id,
-        text=answer.strip() or "Haan, bolo!",
-        reply_to_message_id=message.id,
-        parse_mode=None,
-        disable_web_page_preview=True,
+    """Send one custom emoji from the requested pack; never use a normal emoji fallback."""
+    clean_answer = re.sub(
+        r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D\u20E3\u2B50\u2764]",
+        "", answer
+    ).strip() or "Haan, bolo!"
+
+    available = await _verified_premium_emojis()
+    if not available:
+        await app.send_message(
+            chat_id=message.chat.id,
+            text=clean_answer,
+            reply_to_message_id=message.id,
+            parse_mode=None,
+            disable_web_page_preview=True,
+        )
+        return
+
+    fallback, custom_emoji_id = random.choice(available)
+    text = f"{clean_answer} {fallback}"
+    offset = len((clean_answer + " ").encode("utf-16-le")) // 2
+    length = len(fallback.encode("utf-16-le")) // 2
+    entity = types.MessageEntity(
+        type=types.MessageEntityType.CUSTOM_EMOJI,
+        offset=offset,
+        length=length,
+        custom_emoji_id=custom_emoji_id,
     )
+    try:
+        await app.send_message(
+            chat_id=message.chat.id,
+            text=text,
+            entities=[entity],
+            reply_to_message_id=message.id,
+            parse_mode=None,
+            disable_web_page_preview=True,
+        )
+        log.info("Sent Papahuteri custom emoji %s in chat %s", custom_emoji_id, message.chat.id)
+    except Exception:
+        log.exception("Papahuteri custom emoji send failed; sending text only")
+        await app.send_message(
+            chat_id=message.chat.id,
+            text=clean_answer,
+            reply_to_message_id=message.id,
+            parse_mode=None,
+            disable_web_page_preview=True,
+        )
 
 
 async def _mentions_other_user(message, text):
