@@ -4,7 +4,8 @@ import re
 
 from cryptography.fernet import Fernet, InvalidToken
 from pyrogram import Client, filters
-from pyrogram.handlers import MessageHandler
+from pyrogram.handlers import MessageHandler, CallbackQueryHandler
+from pyrogram.types import BotCommand
 
 from ArtistMusic import app, config, db, logger
 
@@ -13,6 +14,86 @@ _pending = set()
 _collection = db.db.clone_bots
 MAX_CLONES_PER_USER = 3
 _TOKEN_RE = re.compile(r"^\d{5,15}:[A-Za-z0-9_-]{20,}$")
+
+
+# Only expose music controls on clone bots; clone-management/admin tools
+# remain on the primary bot.
+_MUSIC_COMMANDS = {
+    "play", "playforce", "cplay", "cplayforce",
+    "vplay", "vplayforce", "cvplay", "cvplayforce",
+    "pause", "cpause", "resume", "cresume",
+    "skip", "next", "cskip", "cnext",
+    "end", "stop", "cend", "cstop",
+    "queue", "playing", "cqueue", "cplaying",
+    "loop", "cloop", "autoplay", "cautoplay",
+    "seek", "seekback", "cseek", "cseekback",
+    "shuffle", "cshuffle", "channelplay",
+}
+
+_MUSIC_BOT_COMMANDS = [
+    BotCommand("play", "Play a song in voice chat"),
+    BotCommand("vplay", "Play a video in voice chat"),
+    BotCommand("pause", "Pause playback"),
+    BotCommand("resume", "Resume playback"),
+    BotCommand("skip", "Skip current song"),
+    BotCommand("stop", "Stop playback"),
+    BotCommand("queue", "Show song queue"),
+    BotCommand("loop", "Set loop mode"),
+    BotCommand("autoplay", "Toggle autoplay"),
+    BotCommand("shuffle", "Shuffle the queue"),
+    BotCommand("seek", "Seek forward"),
+    BotCommand("seekback", "Seek backward"),
+    BotCommand("channelplay", "Configure channel playback"),
+    BotCommand("help", "Show clone help"),
+]
+
+
+def _command_names(filter_obj, seen=None):
+    """Read command names from Pyrogram's nested filter expression."""
+    if filter_obj is None:
+        return set()
+    if seen is None:
+        seen = set()
+    marker = id(filter_obj)
+    if marker in seen:
+        return set()
+    seen.add(marker)
+
+    commands = getattr(filter_obj, "commands", None)
+    if commands:
+        return {str(command).lower().lstrip("/") for command in commands}
+
+    found = set()
+    for attribute in ("left", "right", "base"):
+        child = getattr(filter_obj, attribute, None)
+        if child is not None:
+            found.update(_command_names(child, seen))
+    return found
+
+
+def _register_music_handlers(clone):
+    """Attach the primary bot's music command handlers to this clone."""
+    copied = 0
+    for group in app.dispatcher.groups.values():
+        for handler in group:
+            if isinstance(handler, MessageHandler):
+                commands = _command_names(handler.filters)
+                if commands.intersection(_MUSIC_COMMANDS):
+                    clone.add_handler(
+                        MessageHandler(handler.callback, handler.filters),
+                        group=0,
+                    )
+                    copied += 1
+            elif (
+                isinstance(handler, CallbackQueryHandler)
+                and getattr(handler.callback, "__module__", "").endswith(".callbacks")
+            ):
+                # Music player inline buttons (pause/resume/skip/stop/seek etc.).
+                clone.add_handler(
+                    CallbackQueryHandler(handler.callback, handler.filters),
+                    group=0,
+                )
+    logger.info("Registered %s music command handlers on clone bot.", copied)
 
 
 def _cipher():
@@ -30,16 +111,22 @@ async def _clone_start(client, message):
     me = await client.get_me()
     await message.reply_text(
         f"👋 Hello! I am **{me.first_name}**.\n\n"
-        "This is a Bot API clone. Use /help to see available commands."
+        "This clone can control music playback. Use /help to see commands."
     )
 
 
 async def _clone_help(client, message):
     await message.reply_text(
         "🤖 **Clone Bot Help**\n\n"
-        "/start - Start this bot\n"
+        "/play <song> - Play music\n"
+        "/pause - Pause playback\n"
+        "/resume - Resume playback\n"
+        "/skip - Skip current song\n"
+        "/stop - Stop playback\n"
+        "/queue - Show queue\n"
         "/help - Show this help\n\n"
-        "This clone runs independently. Music and voice-chat features are not included."
+        "Music uses the NAIRA assistant account configured by the owner.\n"
+        "Add BOTH this clone and the main NAIRA bot as group admins. The assistant must be allowed to join the voice chat."
     )
 
 
@@ -57,8 +144,13 @@ async def _start_clone(token, owner_id, persist=True):
     )
     await probe.start()
     me = await probe.get_me()
-    probe.add_handler(MessageHandler(_clone_start, filters.command(["start"])))
-    probe.add_handler(MessageHandler(_clone_help, filters.command(["help"])))
+    probe.add_handler(MessageHandler(_clone_start, filters.command(["start"])), group=-10)
+    probe.add_handler(MessageHandler(_clone_help, filters.command(["help"])), group=-10)
+    _register_music_handlers(probe)
+    try:
+        await probe.set_bot_commands(_MUSIC_BOT_COMMANDS)
+    except Exception as exc:
+        logger.warning("Could not set clone command menu: %s", exc)
     _clients[me.id] = {"client": probe, "owner_id": owner_id}
 
     if persist:
@@ -128,7 +220,7 @@ async def clone_token_receiver(_, message):
         await message.reply_text(
             f"✅ Clone started: @{me.username or me.first_name}\n"
             f"Bot ID: <code>{me.id}</code>\n\n"
-            "Note: Is clone mein sirf /start aur /help available hain; music/voice-chat features nahi."
+            "Music commands enabled. Group mein clone aur main NAIRA bot dono ko admin rakhein; configured NAIRA assistant voice chat join karega."
         )
     except Exception:
         logger.warning("A clone token was rejected or clone startup failed.")
