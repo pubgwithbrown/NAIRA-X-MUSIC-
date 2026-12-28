@@ -6,6 +6,9 @@ from cryptography.fernet import Fernet, InvalidToken
 from pyrogram import StopPropagation, Client, filters
 from pyrogram.handlers import MessageHandler, CallbackQueryHandler
 from pyrogram.types import BotCommand
+from functools import wraps
+
+from ArtistMusic.core.clone_context import clone_context
 
 from ArtistMusic import app, config, db, logger
 
@@ -72,8 +75,17 @@ def _command_names(filter_obj, seen=None):
     return found
 
 
-def _register_music_handlers(clone):
-    """Attach music, callback, and AI chat handlers to this clone."""
+def _clone_callback(callback, clone, owner_id):
+    """Run an existing NAIRA handler with all legacy global-app calls clone-local."""
+    @wraps(callback)
+    async def wrapped(_client, update, *args, **kwargs):
+        with clone_context(clone, owner_id):
+            return await callback(clone, update, *args, **kwargs)
+    return wrapped
+
+
+def _register_music_handlers(clone, owner_id):
+    """Attach NAIRA music, player callbacks, and AI chat handlers to this clone."""
     copied = 0
     for group_id, handlers in app.dispatcher.groups.items():
         for handler in handlers:
@@ -81,7 +93,7 @@ def _register_music_handlers(clone):
                 commands = _command_names(handler.filters)
                 if commands.intersection(_MUSIC_COMMANDS):
                     clone.add_handler(
-                        MessageHandler(handler.callback, handler.filters),
+                        MessageHandler(_clone_callback(handler.callback, clone, owner_id), handler.filters),
                         group=0,
                     )
                     copied += 1
@@ -97,7 +109,7 @@ def _register_music_handlers(clone):
             ):
                 # Music player inline buttons (pause/resume/skip/stop/seek etc.).
                 clone.add_handler(
-                    CallbackQueryHandler(handler.callback, handler.filters),
+                    CallbackQueryHandler(_clone_callback(handler.callback, clone, owner_id), handler.filters),
                     group=0,
                 )
     logger.info("Registered %s music command handlers on clone bot.", copied)
@@ -230,9 +242,20 @@ async def _start_clone(token, owner_id, persist=True):
         if me.id in _clients:
             raise RuntimeError("This clone bot is already running.")
 
+        # Give the clone its own identity and owner permission context.
+        from ArtistMusic.core.bot import MutableUserFilter
+        probe.owner = int(owner_id)
+        probe.logger = config.LOGGER_ID
+        probe.sudoers = {int(owner_id)}
+        probe.sudo_filter = MutableUserFilter({int(owner_id)})
+        probe.bl_users = MutableUserFilter()
+        probe.id = me.id
+        probe.name = me.first_name
+        probe.username = me.username
+        probe.mention = me.mention
+
         _register_welcome_handlers(probe)
-        _register_music_handlers(probe)
-        try:
+        _register_music_handlers(probe, owner_id)        try:
             await probe.set_bot_commands(_MUSIC_BOT_COMMANDS)
         except Exception as exc:
             logger.warning("Could not set clone command menu: %s", exc)
