@@ -1,4 +1,4 @@
-"""Bot API clone manager. Clones run independently and do not share music/userbot sessions."""
+"""Bot API clone manager. Clone bots reuse the configured NAIRA music assistant."""
 import os
 import re
 
@@ -118,7 +118,7 @@ async def _clone_start(client, message):
 async def _clone_help(client, message):
     await message.reply_text(
         "🤖 **Clone Bot Help**\n\n"
-        "/play <song> - Play music\n"
+        "/play song_name - Play music\n"
         "/pause - Pause playback\n"
         "/resume - Resume playback\n"
         "/skip - Skip current song\n"
