@@ -107,26 +107,17 @@ def _cipher():
         return None
 
 
-async def _clone_start(client, message):
-    me = await client.get_me()
-    await message.reply_text(
-        f"👋 Hello! I am **{me.first_name}**.\n\n"
-        "This clone can control music playback. Use /help to see commands."
+def _register_welcome_handlers(clone):
+    """Reuse NAIRA's real /start and /help handlers, including image and menus."""
+    from ArtistMusic.plugins.start import start as naira_start, _help as naira_help
+
+    clone.add_handler(
+        MessageHandler(naira_start, filters.command(["start"])),
+        group=-10,
     )
-
-
-async def _clone_help(client, message):
-    await message.reply_text(
-        "🤖 **Clone Bot Help**\n\n"
-        "/play song_name - Play music\n"
-        "/pause - Pause playback\n"
-        "/resume - Resume playback\n"
-        "/skip - Skip current song\n"
-        "/stop - Stop playback\n"
-        "/queue - Show queue\n"
-        "/help - Show this help\n\n"
-        "Music uses the NAIRA assistant account configured by the owner.\n"
-        "Add BOTH this clone and the main NAIRA bot as group admins. The assistant must be allowed to join the voice chat."
+    clone.add_handler(
+        MessageHandler(naira_help, filters.command(["help"]) & filters.private),
+        group=-10,
     )
 
 
