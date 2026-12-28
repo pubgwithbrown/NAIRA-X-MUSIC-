@@ -49,6 +49,21 @@ _MUSIC_BOT_COMMANDS = [
     BotCommand("seekback", "Seek backward"),
     BotCommand("channelplay", "Configure channel playback"),
     BotCommand("help", "Open the NAIRA help menu"),
+    BotCommand("ban", "Ban a group member"),
+    BotCommand("unban", "Unban a group member"),
+    BotCommand("mute", "Mute a group member"),
+    BotCommand("unmute", "Unmute a group member"),
+    BotCommand("kick", "Remove a group member"),
+    BotCommand("promote", "Promote a group member"),
+    BotCommand("demote", "Demote a group member"),
+    BotCommand("pin", "Pin a group message"),
+    BotCommand("unpin", "Unpin a group message"),
+    BotCommand("purge", "Delete a range of messages"),
+    BotCommand("admins", "Show group admins"),
+    BotCommand("info", "Show user information"),
+    BotCommand("welcome", "Configure group welcome"),
+    BotCommand("tagall", "Mention group members"),
+
 ]
 
 
@@ -89,6 +104,8 @@ def _register_music_handlers(clone, owner_id):
     copied = 0
     for group_id, handlers in app.dispatcher.groups.items():
         for handler in handlers:
+            module_name = getattr(handler.callback, "__module__", "")
+            is_group_plugin = ".Artistbots." in module_name
             if isinstance(handler, MessageHandler):
                 commands = _command_names(handler.filters)
                 if commands.intersection(_MUSIC_COMMANDS):
@@ -97,20 +114,19 @@ def _register_music_handlers(clone, owner_id):
                         group=0,
                     )
                     copied += 1
-                # AI chat and sticker-reply handlers are registered in groups 89/90.
-                if group_id in (89, 90):
+                # AI chat, sticker replies, and NAIRA group-management plugins.
+                elif group_id in (89, 90) or is_group_plugin:
                     clone.add_handler(
                         MessageHandler(_clone_callback(handler.callback, clone, owner_id), handler.filters),
                         group=group_id,
                     )
-            elif (
-                isinstance(handler, CallbackQueryHandler)
-                and getattr(handler.callback, "__module__", "").endswith((".callbacks", ".start"))
+            elif isinstance(handler, CallbackQueryHandler) and (
+                module_name.endswith((".callbacks", ".start")) or is_group_plugin
             ):
-                # Music player inline buttons (pause/resume/skip/stop/seek etc.).
+                # Clone-local player buttons and group-management confirmation buttons.
                 clone.add_handler(
                     CallbackQueryHandler(_clone_callback(handler.callback, clone, owner_id), handler.filters),
-                    group=0,
+                    group=group_id if is_group_plugin else 0,
                 )
     logger.info("Registered %s music command handlers on clone bot.", copied)
 
