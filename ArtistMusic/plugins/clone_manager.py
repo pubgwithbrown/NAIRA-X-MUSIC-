@@ -109,15 +109,91 @@ def _cipher():
 
 
 def _register_welcome_handlers(clone):
-    """Reuse NAIRA's real /start and /help handlers, including image and menus."""
-    from ArtistMusic.plugins.start import start as naira_start, _help as naira_help
+    """Register clone-aware NAIRA welcome handlers for every new/restored clone."""
+    from os import getenv
+    from pyrogram import enums, errors
+    from ArtistMusic import lang
+    from ArtistMusic.helpers import buttons, utils
+
+    async def clone_help(_, message):
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        try:
+            await utils.reply(
+                message,
+                photo=config.START_IMG,
+                caption=message.lang["help_menu"],
+                reply_markup=buttons.help_markup(message.lang),
+                quote=True,
+            )
+        except Exception:
+            await utils.reply(
+                message,
+                text=message.lang["help_menu"],
+                reply_markup=buttons.help_markup(message.lang),
+                quote=True,
+            )
+
+    async def clone_start(_, message):
+        if not message.from_user:
+            return
+        if message.chat.type != enums.ChatType.PRIVATE:
+            try:
+                await message.delete()
+            except Exception:
+                pass
+        if len(message.command) > 1 and message.command[1] == "help":
+            return await clone_help(_, message)
+
+        me = await clone.get_me()
+        private = message.chat.type == enums.ChatType.PRIVATE
+        bot_name = me.first_name or me.username or "NAIRA"
+        text = (
+            message.lang["start_pm"].format(message.from_user.first_name, bot_name)
+            if private
+            else message.lang["start_gp"].format(bot_name)
+        )
+        markup = buttons.start_key(message.lang, private)
+        start_image = getenv(
+            "START_IMAGE", "https://PurviBox.vercel.app/1797239784988.jpg"
+        ).strip()
+        try:
+            await utils.reply(
+                message,
+                photo=start_image,
+                caption=text,
+                reply_markup=markup,
+                quote=not private,
+            )
+        except errors.ChatSendPhotosForbidden:
+            await utils.reply(
+                message,
+                text=text,
+                reply_markup=markup,
+                quote=not private,
+            )
+        except Exception:
+            try:
+                await utils.reply(
+                    message,
+                    text=text,
+                    reply_markup=markup,
+                    quote=not private,
+                )
+            except Exception:
+                logger.exception("Clone welcome could not be sent.")
 
     clone.add_handler(
-        MessageHandler(naira_start, filters.command(["start"])),
+        MessageHandler(lang.language()(clone_start), filters.command(["start"])),
         group=-10,
     )
     clone.add_handler(
-        MessageHandler(naira_help, filters.command(["help"]) & filters.private),
+        MessageHandler(
+            lang.language()(clone_help),
+            filters.command(["help"]) & filters.private,
+        ),
         group=-10,
     )
 
