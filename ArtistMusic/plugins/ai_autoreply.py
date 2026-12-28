@@ -221,7 +221,7 @@ async def _send_reply_with_premium_emoji(message, answer, client=None):
         custom_emoji_id=custom_emoji_id,
     )
     try:
-        await app.send_message(
+        await client.send_message(
             chat_id=message.chat.id,
             text=text,
             entities=[entity],
@@ -232,7 +232,7 @@ async def _send_reply_with_premium_emoji(message, answer, client=None):
         log.info("Sent Papahuteri custom emoji %s in chat %s", custom_emoji_id, message.chat.id)
     except Exception:
         log.exception("Papahuteri custom emoji send failed; sending text only")
-        await app.send_message(
+        await client.send_message(
             chat_id=message.chat.id,
             text=clean_answer,
             reply_to_message_id=message.id,
@@ -348,7 +348,7 @@ async def ai_auto_reply(client, message: types.Message):
     # In groups, do not react to stickers sent as replies to other members.
     # A reply to Navya's own message is still allowed.
     if not is_private and message.reply_to_message is not None:
-        me = await app.get_me()
+        me = await client.get_me()
         replied_user = message.reply_to_message.from_user
         if not replied_user or replied_user.id != me.id:
             return
@@ -394,7 +394,7 @@ async def ai_auto_reply(client, message: types.Message):
     # own messages. Ignore replies to other members' messages.
     if not is_private:
         if message.reply_to_message is not None:
-            me = await app.get_me()
+            me = await client.get_me()
             replied_user = message.reply_to_message.from_user
             if not replied_user or replied_user.id != me.id:
                 return
