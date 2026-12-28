@@ -111,7 +111,7 @@ class Config:
         self.OWNER_ID: int = int(getenv("OWNER_ID", "9256807263"))
 
         # Database
-        self.MONGO_URL: str = getenv("MONGO_DB_URI", "mongodb+srv://NAIRAKHAN:<db_password>@naira.jfz0o1e.mongodb.net/")
+        self.MONGO_URL: str = getenv("MONGO_DB_URI", "mongodb+srv://NAIRAKHAN:NAIRAKHAN@naira.jfz0o1e.mongodb.net/")
 
         # Limits
         self.DURATION_LIMIT: int = int(getenv("DURATION_LIMIT", "300")) * 60
