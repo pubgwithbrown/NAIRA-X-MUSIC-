@@ -52,7 +52,6 @@ async def _start_clone(token, owner_id, persist=True):
         api_hash=config.API_HASH,
         bot_token=token,
         in_memory=True,
-        no_updates=True,
     )
     await probe.start()
     me = await probe.get_me()
