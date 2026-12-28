@@ -3,7 +3,7 @@ import os
 import re
 
 from cryptography.fernet import Fernet, InvalidToken
-from pyrogram import Client, filters
+from pyrogram import StopPropagation, Client, filters
 from pyrogram.handlers import MessageHandler, CallbackQueryHandler
 from pyrogram.types import BotCommand
 
@@ -141,6 +141,10 @@ def _register_welcome_handlers(clone):
                 reply_markup=buttons.help_markup(message.lang),
                 quote=True,
             )
+        except Exception:
+            logger.exception("Clone help could not be sent.")
+        # Prevent the primary bot's /help handler from answering this clone update.
+        raise StopPropagation
 
     async def clone_start(_, message):
         if not message.from_user:
@@ -190,6 +194,8 @@ def _register_welcome_handlers(clone):
                 )
             except Exception:
                 logger.exception("Clone welcome could not be sent.")
+        # Stop dispatch so the primary NAIRA /start handler cannot answer here.
+        raise StopPropagation
 
     clone.add_handler(
         MessageHandler(lang.language()(clone_start), filters.command(["start"])),
