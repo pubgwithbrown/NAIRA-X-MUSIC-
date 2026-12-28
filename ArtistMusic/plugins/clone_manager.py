@@ -31,6 +31,7 @@ _MUSIC_COMMANDS = {
 }
 
 _MUSIC_BOT_COMMANDS = [
+    BotCommand("start", "Open the NAIRA welcome menu"),
     BotCommand("play", "Play a song in voice chat"),
     BotCommand("vplay", "Play a video in voice chat"),
     BotCommand("pause", "Pause playback"),
@@ -135,8 +136,7 @@ async def _start_clone(token, owner_id, persist=True):
     )
     await probe.start()
     me = await probe.get_me()
-    probe.add_handler(MessageHandler(_clone_start, filters.command(["start"])), group=-10)
-    probe.add_handler(MessageHandler(_clone_help, filters.command(["help"])), group=-10)
+    _register_welcome_handlers(probe)
     _register_music_handlers(probe)
     try:
         await probe.set_bot_commands(_MUSIC_BOT_COMMANDS)
