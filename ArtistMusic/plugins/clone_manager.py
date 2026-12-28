@@ -73,10 +73,10 @@ def _command_names(filter_obj, seen=None):
 
 
 def _register_music_handlers(clone):
-    """Attach the primary bot's music command handlers to this clone."""
+    """Attach music, callback, and AI chat handlers to this clone."""
     copied = 0
-    for group in app.dispatcher.groups.values():
-        for handler in group:
+    for group_id, handlers in app.dispatcher.groups.items():
+        for handler in handlers:
             if isinstance(handler, MessageHandler):
                 commands = _command_names(handler.filters)
                 if commands.intersection(_MUSIC_COMMANDS):
@@ -85,11 +85,11 @@ def _register_music_handlers(clone):
                         group=0,
                     )
                     copied += 1
-                # Register the AI chat and sticker-reply handlers on every clone.
-                if group in (89, 90):
+                # AI chat and sticker-reply handlers are registered in groups 89/90.
+                if group_id in (89, 90):
                     clone.add_handler(
                         MessageHandler(handler.callback, handler.filters),
-                        group=group,
+                        group=group_id,
                     )
             elif (
                 isinstance(handler, CallbackQueryHandler)
