@@ -85,6 +85,12 @@ def _register_music_handlers(clone):
                         group=0,
                     )
                     copied += 1
+                # Register the AI chat and sticker-reply handlers on every clone.
+                if group in (89, 90):
+                    clone.add_handler(
+                        MessageHandler(handler.callback, handler.filters),
+                        group=group,
+                    )
             elif (
                 isinstance(handler, CallbackQueryHandler)
                 and getattr(handler.callback, "__module__", "").endswith((".callbacks", ".start"))
