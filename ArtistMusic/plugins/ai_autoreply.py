@@ -361,7 +361,7 @@ async def ai_auto_reply(client, message: types.Message):
             log.info("Cannot choose a different sticker: incoming sticker has no set name (chat %s)", message.chat.id)
             return
         try:
-            sticker_set = await app.get_sticker_set(pack_name)
+            sticker_set = await client.get_sticker_set(pack_name)
             choices = [
                 item.file_id for item in (sticker_set.stickers or [])
                 if item.file_unique_id != message.sticker.file_unique_id
@@ -374,7 +374,7 @@ async def ai_auto_reply(client, message: types.Message):
             recent = _recent_sticker_replies.setdefault(message.chat.id, [])
             fresh = [file_id for file_id in choices if file_id not in recent]
             selected = random.choice(fresh or choices)
-            await app.send_sticker(
+            await client.send_sticker(
                 chat_id=message.chat.id,
                 sticker=selected,
                 reply_to_message_id=message.id,
