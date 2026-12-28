@@ -45,7 +45,7 @@ _MUSIC_BOT_COMMANDS = [
     BotCommand("seek", "Seek forward"),
     BotCommand("seekback", "Seek backward"),
     BotCommand("channelplay", "Configure channel playback"),
-    BotCommand("help", "Show clone help"),
+    BotCommand("help", "Open the NAIRA help menu"),
 ]
 
 
@@ -87,7 +87,7 @@ def _register_music_handlers(clone):
                     copied += 1
             elif (
                 isinstance(handler, CallbackQueryHandler)
-                and getattr(handler.callback, "__module__", "").endswith(".callbacks")
+                and getattr(handler.callback, "__module__", "").endswith((".callbacks", ".start"))
             ):
                 # Music player inline buttons (pause/resume/skip/stop/seek etc.).
                 clone.add_handler(
