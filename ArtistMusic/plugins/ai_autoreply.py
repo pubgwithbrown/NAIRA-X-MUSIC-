@@ -191,7 +191,8 @@ async def _verified_premium_emojis():
     return verified
 
 
-async def _send_reply_with_premium_emoji(message, answer):
+async def _send_reply_with_premium_emoji(message, answer, client=None):
+    client = client or app
     """Send one custom emoji from the requested pack; never use a normal emoji fallback."""
     clean_answer = re.sub(
         r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D\u20E3\u2B50\u2764]",
@@ -200,7 +201,7 @@ async def _send_reply_with_premium_emoji(message, answer):
 
     available = await _verified_premium_emojis()
     if not available:
-        await app.send_message(
+        await client.send_message(
             chat_id=message.chat.id,
             text=clean_answer,
             reply_to_message_id=message.id,
@@ -240,9 +241,10 @@ async def _send_reply_with_premium_emoji(message, answer):
         )
 
 
-async def _mentions_other_user(message, text):
+async def _mentions_other_user(message, text, client=None):
+    client = client or app
     """Allow a mention of Navya's own account, but ignore tags of other users."""
-    me = await app.get_me()
+    me = await client.get_me()
     own_username = (me.username or "").lower()
 
     entities = message.entities or message.caption_entities or []
@@ -299,7 +301,7 @@ def _remember_telegram_user(user):
 
 
 @app.on_message(filters.text & ~filters.bot & ~filters.service, group=89)
-async def identify_sender_by_telegram_id(_, message: types.Message):
+async def identify_sender_by_telegram_id(client, message: types.Message):
     """Answer identity questions from Telegram's sender ID/profile, without an AI call."""
     if not ENABLED or not message.from_user:
         return
@@ -330,7 +332,7 @@ async def identify_sender_by_telegram_id(_, message: types.Message):
 
 
 @app.on_message((filters.text | filters.sticker) & ~filters.bot & ~filters.service, group=90)
-async def ai_auto_reply(_, message: types.Message):
+async def ai_auto_reply(client, message: types.Message):
     global ENABLED
 
     if not ENABLED or not message.from_user or message.from_user.is_bot:
@@ -396,7 +398,7 @@ async def ai_auto_reply(_, message: types.Message):
             replied_user = message.reply_to_message.from_user
             if not replied_user or replied_user.id != me.id:
                 return
-        if not text or await _mentions_other_user(message, text):
+        if not text or await _mentions_other_user(message, text, client):
             return
 
     if not text:
@@ -413,7 +415,7 @@ async def ai_auto_reply(_, message: types.Message):
             answer = await _ask_ai(chat_id, text, profile_name)
             _save(chat_id, "user", text)
             _save(chat_id, "assistant", answer)
-            await _send_reply_with_premium_emoji(message, answer)
+            await _send_reply_with_premium_emoji(message, answer, client)
         except Exception as exc:
             log.warning("AI auto-reply failed in chat %s: %s", chat_id, exc)
 
