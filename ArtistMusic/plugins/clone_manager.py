@@ -135,14 +135,15 @@ def _register_welcome_handlers(clone):
                 quote=True,
             )
         except Exception:
-            await utils.reply(
-                message,
-                text=message.lang["help_menu"],
-                reply_markup=buttons.help_markup(message.lang),
-                quote=True,
-            )
-        except Exception:
-            logger.exception("Clone help could not be sent.")
+            try:
+                await utils.reply(
+                    message,
+                    text=message.lang["help_menu"],
+                    reply_markup=buttons.help_markup(message.lang),
+                    quote=True,
+                )
+            except Exception:
+                logger.exception("Clone help could not be sent.")
         # Prevent the primary bot's /help handler from answering this clone update.
         raise StopPropagation
 
@@ -211,6 +212,7 @@ def _register_welcome_handlers(clone):
 
 
 async def _start_clone(token, owner_id, persist=True):
+    """Start one isolated Bot API client and persist it only after setup succeeds."""
     cipher = _cipher()
     if cipher is None:
         raise RuntimeError("Clone storage is not configured. Ask the bot owner to set CLONE_SECRET.")
@@ -222,25 +224,42 @@ async def _start_clone(token, owner_id, persist=True):
         bot_token=token,
         in_memory=True,
     )
-    await probe.start()
-    me = await probe.get_me()
-    _register_welcome_handlers(probe)
-    _register_music_handlers(probe)
     try:
-        await probe.set_bot_commands(_MUSIC_BOT_COMMANDS)
-    except Exception as exc:
-        logger.warning("Could not set clone command menu: %s", exc)
-    _clients[me.id] = {"client": probe, "owner_id": owner_id}
+        await probe.start()
+        me = await probe.get_me()
+        if me.id in _clients:
+            raise RuntimeError("This clone bot is already running.")
 
-    if persist:
-        encrypted = cipher.encrypt(token.encode()).decode()
-        await _collection.update_one(
-            {"_id": me.id},
-            {"$set": {"owner_id": owner_id, "token": encrypted, "username": me.username or ""}},
-            upsert=True,
-        )
-    return me
+        _register_welcome_handlers(probe)
+        _register_music_handlers(probe)
+        try:
+            await probe.set_bot_commands(_MUSIC_BOT_COMMANDS)
+        except Exception as exc:
+            logger.warning("Could not set clone command menu: %s", exc)
 
+        if persist:
+            encrypted = cipher.encrypt(token.encode()).decode()
+            await _collection.update_one(
+                {"_id": me.id},
+                {
+                    "$set": {
+                        "owner_id": owner_id,
+                        "token": encrypted,
+                        "username": me.username or "",
+                    }
+                },
+                upsert=True,
+            )
+
+        _clients[me.id] = {"client": probe, "owner_id": owner_id}
+        return me
+    except Exception:
+        # Never leave an untracked bot session running after partial startup.
+        try:
+            await probe.stop()
+        except Exception:
+            pass
+        raise
 
 @app.on_message(filters.command(["clone"]) & filters.private)
 async def clone_command(_, message):
