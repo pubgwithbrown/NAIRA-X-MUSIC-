@@ -119,6 +119,13 @@ async def stop() -> None:
         except Exception:
             pass
     
+    # Stop independently running Bot API clones first.
+    try:
+        from ArtistMusic.plugins.clone_manager import shutdown_clones
+        await shutdown_clones()
+    except Exception as e:
+        logger.warning("Clone shutdown issue: %s", e)
+
     # Close all connections
     await app.exit()
     await userbot.exit()
