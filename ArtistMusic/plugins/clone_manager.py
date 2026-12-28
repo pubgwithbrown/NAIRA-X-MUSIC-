@@ -1,5 +1,6 @@
 """Bot API clone manager. Clones run independently and do not share music/userbot sessions."""
 import os
+import re
 
 from cryptography.fernet import Fernet, InvalidToken
 from pyrogram import Client, filters
@@ -11,6 +12,7 @@ _clients = {}
 _pending = set()
 _collection = db.db.clone_bots
 MAX_CLONES_PER_USER = 3
+_TOKEN_RE = re.compile(r"^\d{5,15}:[A-Za-z0-9_-]{20,}$")
 
 
 def _cipher():
@@ -93,20 +95,29 @@ async def clone_cancel(_, message):
     await message.reply_text("Clone setup cancelled.")
 
 
-@app.on_message(filters.private & filters.text & ~filters.command([]), group=19)
+@app.on_message(filters.private & filters.text, group=19)
 async def clone_token_receiver(_, message):
     user = message.from_user
     if not user or user.id not in _pending or not message.text:
         return
+
+    # Commands (including the original /clone update and /cancel) are not tokens.
+    if message.text.lstrip().startswith("/"):
+        return
+
     token = message.text.strip()
+    if not _TOKEN_RE.fullmatch(token):
+        return await message.reply_text(
+            "❌ Token format sahi nahi hai. BotFather se poora token bhejein.\n"
+            "Dobara token bhejein ya /cancel karein."
+        )
+
+    # Consume the pending state only after a token has the expected BotFather format.
     _pending.discard(user.id)
     try:
         await message.delete()
     except Exception:
         pass
-
-    if len(token) > 200 or ":" not in token:
-        return await message.reply_text("❌ Token format sahi nahi hai. /clone se dobara start karein.")
 
     count = await _collection.count_documents({"owner_id": user.id})
     if count >= MAX_CLONES_PER_USER:
@@ -121,7 +132,11 @@ async def clone_token_receiver(_, message):
         )
     except Exception:
         logger.warning("A clone token was rejected or clone startup failed.")
-        await message.reply_text("❌ Token invalid hai ya bot start nahi ho saka. Token dobara check karke /clone karein.")
+        _pending.add(user.id)
+        await message.reply_text(
+            "❌ Token invalid hai ya bot start nahi ho saka.\n"
+            "Sahi BotFather token dobara bhejein ya /cancel karein."
+        )
 
 
 @app.on_message(filters.command(["clonelist"]) & filters.private)
