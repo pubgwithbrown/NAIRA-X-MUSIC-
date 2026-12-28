@@ -100,7 +100,7 @@ def _register_music_handlers(clone, owner_id):
                 # AI chat and sticker-reply handlers are registered in groups 89/90.
                 if group_id in (89, 90):
                     clone.add_handler(
-                        MessageHandler(handler.callback, handler.filters),
+                        MessageHandler(_clone_callback(handler.callback, clone, owner_id), handler.filters),
                         group=group_id,
                     )
             elif (
@@ -255,7 +255,8 @@ async def _start_clone(token, owner_id, persist=True):
         probe.mention = me.mention
 
         _register_welcome_handlers(probe)
-        _register_music_handlers(probe, owner_id)        try:
+        _register_music_handlers(probe, owner_id)
+        try:
             await probe.set_bot_commands(_MUSIC_BOT_COMMANDS)
         except Exception as exc:
             logger.warning("Could not set clone command menu: %s", exc)

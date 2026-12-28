@@ -85,7 +85,8 @@ class Bot(pyrogram.Client):
                 pass
         return super().__getattribute__(name)
 
-    def __init__(self):        """Initialize the bot client with configuration settings."""
+    def __init__(self):
+        """Initialize the bot client with configuration settings."""
         super().__init__(
             name="ArtistMusic",
             api_id=config.API_ID,
