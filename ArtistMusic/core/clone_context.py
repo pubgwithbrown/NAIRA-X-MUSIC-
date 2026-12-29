@@ -38,3 +38,12 @@ def clear_active_clone(chat_id, client=None):
     active = _ACTIVE_PLAYBACK_CLONES.get(chat_id)
     if active is not None and (client is None or active[0] is client):
         _ACTIVE_PLAYBACK_CLONES.pop(chat_id, None)
+
+
+def active_chats_for(client):
+    """Return voice chats currently owned by a particular clone client."""
+    return [
+        chat_id
+        for chat_id, (owner, _owner_id) in list(_ACTIVE_PLAYBACK_CLONES.items())
+        if owner is client
+    ]
