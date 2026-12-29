@@ -90,16 +90,15 @@ def checkUB(play):
                 await safe_reply(m.lang["no_assistant"])
                 return
             try:
-                # Prime this bot's Pyrogram peer cache before get_chat_member.
-                # Assistant IDs may not exist in a clone bot's in-memory session.
-                await app.get_users(client.id)
-                member = await app.get_chat_member(m.chat.id, client.id)
+                # Check membership through the assistant's own session. A clone bot
+                # does not have the assistant user's access hash in its peer cache.
+                member = await client.get_chat_member(m.chat.id, client.id)
                 if member.status in [
                     enums.ChatMemberStatus.BANNED,
                     enums.ChatMemberStatus.RESTRICTED,
                 ]:
                     try:
-                        await app.unban_chat_member(
+                        await client.unban_chat_member(
                             chat_id=m.chat.id, user_id=client.id
                         )
                     except:
