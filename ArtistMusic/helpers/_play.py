@@ -122,7 +122,10 @@ def checkUB(play):
                     f"Please promote me as admin with the required permissions.</blockquote>"
                 )
                 return
-            except errors.UserNotParticipant:
+            except (errors.UserNotParticipant, errors.ChannelInvalid, errors.PeerIdInvalid):
+                # The assistant may not have this group's peer cached yet. Treat
+                # that like not being a participant and join using the clone bot's
+                # known public username or invite link before continuing.
                 if m.chat.username:
                     invite_link = m.chat.username
                     try:
