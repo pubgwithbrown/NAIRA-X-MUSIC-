@@ -208,7 +208,14 @@ async def main():
                 importlib.import_module(f"ArtistMusic.Artistbots.{module}")
             except Exception as e:
                 logger.error(f"Failed to load group-manager module {module}: {e}", exc_info=True)
-        # Restore saved Bot API clones after their management handlers are registered.\n        try:\n            from ArtistMusic.plugins.clone_manager import restore_clones\n            await restore_clones()\n        except Exception as e:\n            logger.error("Clone restore failed: %s", e, exc_info=True)\n\n        # Validate the compulsory backup group after all plugins are registered.
+        # Restore saved Bot API clones after their management handlers are registered.
+        try:
+            from ArtistMusic.plugins.clone_manager import restore_clones
+            await restore_clones()
+        except Exception as e:
+            logger.error("Clone restore failed: %s", e, exc_info=True)
+
+        # Validate the compulsory backup group after all plugins are registered.
         try:
             from ArtistMusic.plugins.backup_membership import validate_backup_group
             await validate_backup_group()
