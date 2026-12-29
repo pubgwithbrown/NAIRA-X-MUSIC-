@@ -3,6 +3,8 @@ from contextvars import ContextVar
 from contextlib import contextmanager
 
 _ACTIVE_CLONE = ContextVar("naira_active_clone", default=None)
+# One shared voice chat can have only one active stream owner at a time.
+_ACTIVE_PLAYBACK_CLONES = {}
 
 
 def current_clone():
@@ -18,3 +20,21 @@ def clone_context(client, owner_id):
         yield
     finally:
         _ACTIVE_CLONE.reset(token)
+
+
+def set_active_clone(chat_id, client, owner_id):
+    """Associate a voice chat's active stream with the clone that started it."""
+    _ACTIVE_PLAYBACK_CLONES[int(chat_id)] = (client, int(owner_id))
+
+
+def get_active_clone(chat_id):
+    """Return the clone context responsible for the active stream in a chat."""
+    return _ACTIVE_PLAYBACK_CLONES.get(int(chat_id))
+
+
+def clear_active_clone(chat_id, client=None):
+    """Clear active ownership, optionally only when called by its owning clone."""
+    chat_id = int(chat_id)
+    active = _ACTIVE_PLAYBACK_CLONES.get(chat_id)
+    if active is not None and (client is None or active[0] is client):
+        _ACTIVE_PLAYBACK_CLONES.pop(chat_id, None)
