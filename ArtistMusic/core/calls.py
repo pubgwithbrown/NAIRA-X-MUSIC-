@@ -25,6 +25,13 @@ from pytgcalls import PyTgCalls, exceptions, types
 from pytgcalls.pytgcalls_session import PyTgCallsSession
 
 from ArtistMusic import app, config, db, lang, logger, preload, queue, userbot, yt
+from ArtistMusic.core.clone_context import (
+    clear_active_clone,
+    clone_context,
+    current_clone,
+    get_active_clone,
+    set_active_clone,
+)
 from ArtistMusic.core.autoplay import autoplay
 from ArtistMusic.helpers import Media, Track, buttons, thumb, utils
 
@@ -50,6 +57,17 @@ class TgCall(PyTgCalls):
         self.clients = []
         self._play_next_locks = {}  # Lock to prevent concurrent play_next calls per chat
         self._stream_end_cache = {}  # Cache to prevent duplicate stream end processing
+
+    async def _clone_can_control_chat(self, chat_id: int) -> bool:
+        """Prevent one clone from controlling another bot's active stream."""
+        context = current_clone()
+        if context is None:
+            return True
+        active = get_active_clone(chat_id)
+        if active is not None:
+            return active[0] is context[0]
+        # No clone owns the call: do not let a clone hijack a primary-bot stream.
+        return not await db.get_call(chat_id)
 
     async def _edit_media_with_retry(self, message: Message, media_obj: InputMediaPhoto, reply_markup):
         """Edit media with basic FloodWait handling."""
@@ -94,6 +112,8 @@ class TgCall(PyTgCalls):
             return None
 
     async def pause(self, chat_id: int) -> bool:
+        if not await self._clone_can_control_chat(chat_id):
+            return False
         client = await db.get_assistant(chat_id)
         try:
             await client.pause(chat_id)
@@ -112,6 +132,8 @@ class TgCall(PyTgCalls):
             return False
 
     async def resume(self, chat_id: int) -> bool:
+        if not await self._clone_can_control_chat(chat_id):
+            return False
         client = await db.get_assistant(chat_id)
         try:
             await client.resume(chat_id)
@@ -129,6 +151,9 @@ class TgCall(PyTgCalls):
             return False
 
     async def stop(self, chat_id: int) -> None:
+        if not await self._clone_can_control_chat(chat_id):
+            return
+        context = current_clone()
         client = await db.get_assistant(chat_id)
 
         # Cancel any active preload tasks when stopping
@@ -162,6 +187,7 @@ class TgCall(PyTgCalls):
                 "call already disconnected"
             ]):
                 logger.warning(f"Error leaving call for {chat_id}: {e}")
+        clear_active_clone(chat_id, context[0] if context else None)
 
     async def play_media(
         self,
@@ -182,6 +208,10 @@ class TgCall(PyTgCalls):
             message_chat_id: Where to send control messages (group chat in channel play mode)
                            If None, messages go to same chat as audio (chat_id)
         """
+        if not await self._clone_can_control_chat(chat_id):
+            if message:
+                await message.edit_text("❌ Another bot is already controlling playback in this group. Stop that playback first.")
+            return
         client = await db.get_assistant(chat_id)
         _lang = await lang.get_lang_for(getattr(media, "user_id", None), chat_id)
         await db.get_autoplay(chat_id)  # warm cache for the autoplay button
@@ -306,6 +336,11 @@ class TgCall(PyTgCalls):
                         stream=stream,
                         config=types.GroupCallConfig(auto_start=True),
                     )
+                    context = current_clone()
+                    if context is not None:
+                        set_active_clone(chat_id, context[0], context[1])
+                    else:
+                        clear_active_clone(chat_id)
                     break
                 except (exceptions.NoActiveGroupCall, errors.RPCError) as e:
                     error_msg = str(e)
@@ -573,6 +608,8 @@ class TgCall(PyTgCalls):
             return False
 
     async def play_next(self, chat_id: int) -> None:
+        if not await self._clone_can_control_chat(chat_id):
+            return
         # setdefault is atomic in Python's GIL — safe from race conditions
         lock = self._play_next_locks.setdefault(chat_id, asyncio.Lock())
 
@@ -809,14 +846,24 @@ class TgCall(PyTgCalls):
                             if current_time - t < 5.0
                         }
 
-                        await self.play_next(chat_id)
+                        active = get_active_clone(chat_id)
+                        if active is not None:
+                            with clone_context(*active):
+                                await self.play_next(chat_id)
+                        else:
+                            await self.play_next(chat_id)
                 elif isinstance(update, types.ChatUpdate):
                     if update.status in [
                         types.ChatUpdate.Status.KICKED,
                         types.ChatUpdate.Status.LEFT_GROUP,
                         types.ChatUpdate.Status.CLOSED_VOICE_CHAT,
                     ]:
-                        await self.stop(update.chat_id)
+                        active = get_active_clone(update.chat_id)
+                        if active is not None:
+                            with clone_context(*active):
+                                await self.stop(update.chat_id)
+                        else:
+                            await self.stop(update.chat_id)
                 elif isinstance(update, getattr(types, "UpdatedGroupCallParticipant", ())):
                     # "who joined / who left the VC" alerts (Artistbots/vclog.py)
                     try:
