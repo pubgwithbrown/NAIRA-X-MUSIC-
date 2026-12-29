@@ -2,7 +2,7 @@ name: Clone branch checks
 
 on:
   push:
-    branches: [fix/full-clone-runtime]
+    branches: [fix/clone-conflict-resolved]
   pull_request:
     branches: [main]
 
