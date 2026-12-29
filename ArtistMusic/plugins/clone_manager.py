@@ -33,6 +33,8 @@ _MUSIC_COMMANDS = {
     "shuffle", "cshuffle", "channelplay",
     "settings", "playmode", "ping", "id", "userid",
     "info", "userinfo", "whois", "welcome", "admins",
+    "mute", "unmute", "volume", "vol", "reload",
+    "auth", "unauth", "authlist", "clear", "clearqueue",
 }
 
 _MUSIC_BOT_COMMANDS = [
@@ -46,6 +48,7 @@ _MUSIC_BOT_COMMANDS = [
     BotCommand("pause", "Pause playback"),
     BotCommand("resume", "Resume playback"),
     BotCommand("skip", "Skip current song"),
+    BotCommand("end", "End playback"),
     BotCommand("stop", "Stop playback"),
     BotCommand("queue", "Show song queue"),
     BotCommand("loop", "Set loop mode"),
@@ -53,6 +56,12 @@ _MUSIC_BOT_COMMANDS = [
     BotCommand("shuffle", "Shuffle the queue"),
     BotCommand("seek", "Seek forward"),
     BotCommand("seekback", "Seek backward"),
+    BotCommand("mute", "Mute assistant audio"),
+    BotCommand("unmute", "Unmute assistant audio"),
+    BotCommand("volume", "Set playback volume"),
+    BotCommand("auth", "Authorize a user"),
+    BotCommand("unauth", "Remove an authorized user"),
+    BotCommand("authlist", "List authorized users"),
     BotCommand("channelplay", "Configure channel playback"),
     BotCommand("settings", "Open group music settings"),
     BotCommand("playmode", "Toggle admin-only play mode"),
@@ -131,12 +140,14 @@ def _register_music_handlers(clone, owner_id):
                         MessageHandler(_clone_callback(handler.callback, clone, owner_id), handler.filters),
                         group=group_id,
                     )
-            elif isinstance(handler, CallbackQueryHandler) and (
-                module_name.endswith((".callbacks", ".start")) or is_group_plugin
-            ):
-                # Clone-local player buttons and group-management confirmation buttons.
+            elif isinstance(handler, CallbackQueryHandler):
+                # Copy every callback handler so player, settings, and admin buttons work
+                # on the clone; the wrapper routes all legacy app calls to this clone.
                 clone.add_handler(
-                    CallbackQueryHandler(_clone_callback(handler.callback, clone, owner_id), handler.filters),
+                    CallbackQueryHandler(
+                        _clone_callback(handler.callback, clone, owner_id),
+                        handler.filters,
+                    ),
                     group=group_id,
                 )
     logger.info("Registered %s music command handlers on clone bot.", copied)
