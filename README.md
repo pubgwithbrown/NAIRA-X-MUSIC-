@@ -211,6 +211,7 @@
 | `BOT_TOKEN` | ✅ | Bot Token — [@BotFather](https://t.me/BotFather) |
 | `STRING_SESSION` | ✅ | Pyrogram String Session for assistant |
 | `MONGO_DB_URI` | ✅ | MongoDB connection string |
+| `CLONE_SECRET` | ⚙️ | Fernet key used to encrypt saved clone bot tokens; keep it private and unchanged across restarts |
 | `LOGGER_ID` | ✅ | Telegram group ID for logs |
 | `OWNER_ID` | ✅ | Your Telegram user ID |
 | `ARTISTBOTS_API_URL` | ⚙️ | ArtistBots API endpoint |
@@ -396,6 +397,19 @@ docker run -d --env-file .env --name artistmusic artistmusic
 </table>
 
 <br>
+
+## 〔 ✦ 〕 Clone Bots
+
+Create a separate NAIRA Bot API clone from a private chat with the main bot:
+
+1. Send `/clone`.
+2. Send the BotFather token when prompted. The token message is deleted after receipt.
+3. Use `/clonelist` to see your clones.
+4. Use `/delclone BOT_ID` to remove a clone, or `/cancel` to cancel setup.
+
+Clone setup requires MongoDB and a valid `CLONE_SECRET`. The secret must be a Fernet key and must remain the same across restarts; changing it prevents previously stored tokens from being decrypted. Never commit or share this key or a BotFather token.
+
+Each clone has its own Bot API identity and queue. Clones use the main deployment's configured assistant and shared PyTgCalls runtime, so only one clone can own playback in a given voice chat at a time. This does not provide simultaneous independent voice sessions in the same group.
 
 ## 〔 ✦ 〕 AI Auto Reply\n\nAI auto-replies connect through your separate SMART-CHAT-API service using `SMART_CHAT_API_URL` and `SMART_CHAT_API_KEY`. The Naira Music service does not need `GEMINI_API_KEY`. The SMART-CHAT-API backend currently requires its own `GEMINI_API_KEY` in that backend's Railway Variables. Owner commands: `/aion`, `/aioff`, `/aiclear`, and `/aitest`.\n\n## 〔 ✦ 〕 Group Manager, Tag & Sticker Tools
 
