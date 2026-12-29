@@ -8,7 +8,7 @@ from pyrogram.handlers import MessageHandler, CallbackQueryHandler
 from pyrogram.types import BotCommand
 from functools import wraps
 
-from ArtistMusic.core.clone_context import clone_context
+from ArtistMusic.core.clone_context import active_chats_for, clone_context
 
 from ArtistMusic import app, config, db, logger
 
@@ -122,7 +122,7 @@ def _register_music_handlers(clone, owner_id):
                 if commands.intersection(_MUSIC_COMMANDS):
                     clone.add_handler(
                         MessageHandler(_clone_callback(handler.callback, clone, owner_id), handler.filters),
-                        group=0,
+                        group=group_id,
                     )
                     copied += 1
                 # AI chat, sticker replies, and NAIRA group-management plugins.
@@ -137,7 +137,7 @@ def _register_music_handlers(clone, owner_id):
                 # Clone-local player buttons and group-management confirmation buttons.
                 clone.add_handler(
                     CallbackQueryHandler(_clone_callback(handler.callback, clone, owner_id), handler.filters),
-                    group=group_id if is_group_plugin else 0,
+                    group=group_id,
                 )
     logger.info("Registered %s music command handlers on clone bot.", copied)
 
@@ -153,7 +153,7 @@ def _cipher():
         return None
 
 
-def _register_welcome_handlers(clone):
+def _register_welcome_handlers(clone, owner_id):
     """Register clone-aware NAIRA welcome handlers for every new/restored clone."""
     from os import getenv
     from pyrogram import enums, errors
@@ -238,12 +238,15 @@ def _register_welcome_handlers(clone):
         raise StopPropagation
 
     clone.add_handler(
-        MessageHandler(lang.language()(clone_start), filters.command(["start"])),
+        MessageHandler(
+            _clone_callback(lang.language()(clone_start), clone, owner_id),
+            filters.command(["start"]),
+        ),
         group=-10,
     )
     clone.add_handler(
         MessageHandler(
-            lang.language()(clone_help),
+            _clone_callback(lang.language()(clone_help), clone, owner_id),
             filters.command(["help"]) & filters.private,
         ),
         group=-10,
@@ -281,7 +284,7 @@ async def _start_clone(token, owner_id, persist=True):
         probe.username = me.username
         probe.mention = me.mention
 
-        _register_welcome_handlers(probe)
+        _register_welcome_handlers(probe, owner_id)
         _register_music_handlers(probe, owner_id)
         try:
             await probe.set_bot_commands(_MUSIC_BOT_COMMANDS)
@@ -407,8 +410,17 @@ async def clone_delete(_, message):
         return await message.reply_text("❌ Ye clone aapke account ka nahi hai ya mil nahi raha.")
     running = _clients.pop(bot_id, None)
     if running:
+        clone = running["client"]
+        # Stop any voice chats owned by this clone before discarding its context.
+        from ArtistMusic import tune
+        for chat_id in active_chats_for(clone):
+            try:
+                with clone_context(clone, running["owner_id"]):
+                    await tune.stop(chat_id)
+            except Exception:
+                logger.exception("Could not stop clone playback for chat %s", chat_id)
         try:
-            await running["client"].stop()
+            await clone.stop()
         except Exception:
             pass
     await _collection.delete_one({"_id": bot_id, "owner_id": message.from_user.id})
