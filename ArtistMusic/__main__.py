@@ -50,9 +50,10 @@ from ArtistMusic.Artistbots import all_modules as artistbots_modules
 BOT_COMMANDS = [
     BotCommand("start", "❖ sᴛᴀʀᴛ ʙᴏᴛ • ᴛᴏ sᴛᴀʀᴛ ᴛʜᴇ ʙᴏᴛ"),
     BotCommand("help", "❖ ʜᴇʟᴘ ᴍᴇɴᴜ • ɢᴇᴛ ᴀʟʟ ᴄᴏᴍᴍᴀɴᴅs ᴀɴᴅ ᴍᴀɴᴀɢᴇᴍᴇɴᴛ"),
-    BotCommand("clone", "Create your own Bot API clone"),
-    BotCommand("clonelist", "List your own clones"),
-    BotCommand("delclone", "Delete one of your clones"),
+    BotCommand("clone", "Create your own NAIRA clone"),
+    BotCommand("clones", "List your saved clones"),
+    BotCommand("unclone", "Remove one of your clones"),
+    BotCommand("resetclones", "Restart your saved clones"),
     BotCommand("ping", "❖ ᴘɪɴɢ ʙᴏᴛ • ᴄʜᴇᴄᴋ ᴘɪɴɢ ᴀɴᴅ sʏsᴛᴇᴍ sᴛᴀᴛs"),
     BotCommand("play", "❖ ᴘʟᴀʏ ᴀᴜᴅɪᴏ ᴏɴ ᴠᴄ • ᴛᴏ ᴘʟᴀʏ ᴀɴʏ ᴀᴜᴅɪᴏ ɪɴ ᴠᴏɪᴄᴇ ᴄʜᴀᴛ"),
     BotCommand("vplay", "❖ ᴘʟᴀʏ ᴠɪᴅᴇᴏ ᴏɴ ᴠᴄ • ᴛᴏ sᴛʀᴇᴀᴍ ᴀɴʏ ᴠɪᴅᴇᴏ ɪɴ ᴠᴏɪᴄᴇ ᴄʜᴀᴛ"),
@@ -208,7 +209,14 @@ async def main():
                 importlib.import_module(f"ArtistMusic.Artistbots.{module}")
             except Exception as e:
                 logger.error(f"Failed to load group-manager module {module}: {e}", exc_info=True)
-        # Restore saved Bot API clones after their management handlers are registered.\n        try:\n            from ArtistMusic.plugins.clone_manager import restore_clones\n            await restore_clones()\n        except Exception as e:\n            logger.error("Clone restore failed: %s", e, exc_info=True)\n\n        # Validate the compulsory backup group after all plugins are registered.
+        # Restore saved Bot API clones after their management handlers are registered.
+        try:
+            from ArtistMusic.plugins.clone_manager import restore_clones
+            await restore_clones()
+        except Exception as e:
+            logger.error("Clone restore failed: %s", e, exc_info=True)
+
+        # Validate the compulsory backup group after all plugins are registered.
         try:
             from ArtistMusic.plugins.backup_membership import validate_backup_group
             await validate_backup_group()

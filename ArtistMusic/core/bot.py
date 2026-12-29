@@ -17,6 +17,8 @@
 import pyrogram
 from typing import Optional
 
+from ArtistMusic.core.clone_context import current_clone
+
 from ArtistMusic import config, logger
 
 
@@ -59,6 +61,30 @@ class Bot(pyrogram.Client):
         mention (str): Bot's mention tag (set after boot)
     """
 
+    def __getattribute__(self, name):
+        """Route legacy global-app calls to the active clone handler's client."""
+        try:
+            is_primary = object.__getattribute__(self, "_is_primary_bot")
+        except AttributeError:
+            is_primary = False
+        context = current_clone() if is_primary else None
+        if context is not None:
+            client, owner_id = context
+            local_values = {
+                "owner": owner_id,
+                "sudoers": {owner_id},
+                "sudo_filter": getattr(client, "sudo_filter", pyrogram.filters.user(owner_id)),
+                "bl_users": getattr(client, "bl_users", pyrogram.filters.user()),
+                "logger": object.__getattribute__(self, "logger"),
+            }
+            if name in local_values:
+                return local_values[name]
+            try:
+                return getattr(client, name)
+            except AttributeError:
+                pass
+        return super().__getattribute__(name)
+
     def __init__(self):
         """Initialize the bot client with configuration settings."""
         super().__init__(
@@ -72,6 +98,7 @@ class Bot(pyrogram.Client):
                 is_disabled=True),
         )
 
+        self._is_primary_bot = True
         self.owner: int = config.OWNER_ID
         self.logger: int = config.LOGGER_ID
         self.bl_users: MutableUserFilter = MutableUserFilter()

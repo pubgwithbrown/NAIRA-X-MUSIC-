@@ -32,6 +32,7 @@ from pyrogram.types import (
 )
 
 from ArtistMusic import app, config, logger
+from ArtistMusic.core.clone_context import current_clone
 
 ADMIN_STATUSES = (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER)
 TELEGRAM_SYSTEM_IDS = (777000, 1087968824)  # Telegram service / GroupAnonymousBot
@@ -244,7 +245,9 @@ def to_markup(buttons: list[list[dict]]) -> InlineKeyboardMarkup:
 
 async def send_message_colored(chat_id: int, text: str, buttons: list[list[dict]], reply_to: int = None):
     """Send via Bot API so button colors work; fall back to normal buttons."""
-    if config.BOT_TOKEN:
+    # Clone handlers must send through their own Pyrogram client. The configured
+    # primary BOT_TOKEN must never be used for a clone's API request.
+    if config.BOT_TOKEN and current_clone() is None:
         payload = {
             "chat_id": chat_id,
             "text": text,

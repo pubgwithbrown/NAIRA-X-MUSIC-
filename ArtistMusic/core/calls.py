@@ -25,6 +25,13 @@ from pytgcalls import PyTgCalls, exceptions, types
 from pytgcalls.pytgcalls_session import PyTgCallsSession
 
 from ArtistMusic import app, config, db, lang, logger, preload, queue, userbot, yt
+from ArtistMusic.core.clone_context import (
+    clear_active_clone,
+    clone_context,
+    current_clone,
+    get_active_clone,
+    set_active_clone,
+)
 from ArtistMusic.core.autoplay import autoplay
 from ArtistMusic.helpers import Media, Track, buttons, thumb, utils
 
@@ -50,6 +57,98 @@ class TgCall(PyTgCalls):
         self.clients = []
         self._play_next_locks = {}  # Lock to prevent concurrent play_next calls per chat
         self._stream_end_cache = {}  # Cache to prevent duplicate stream end processing
+        # Serialize voice-chat joins so two clone bots cannot race for one assistant.
+        self._play_locks = {}
+
+    async def _clone_can_control_chat(self, chat_id: int) -> bool:
+        """Prevent one clone from controlling another bot's active stream."""
+        context = current_clone()
+        if context is None:
+            return True
+        active = get_active_clone(chat_id)
+        if active is not None:
+            return active[0] is context[0]
+        # No clone owns the call: do not let a clone hijack a primary-bot stream.
+        return not await db.get_call(chat_id)
+
+    async def _start_stream(self, chat_id: int, client, stream, message=None) -> bool:
+        """Atomically claim a chat's single shared assistant stream for one bot."""
+        lock = self._play_locks.setdefault(chat_id, asyncio.Lock())
+        async with lock:
+            if not await self._clone_can_control_chat(chat_id):
+                if message:
+                    try:
+                        await message.edit_text(
+                            "❌ Another bot is already controlling playback in this group. "
+                            "Stop that playback first."
+                        )
+                    except Exception:
+                        pass
+                return False
+
+            try:
+                call = await client.get_call(chat_id)
+                if call:
+                    logger.debug(
+                        f"Already connected to {chat_id}, leaving before reconnecting..."
+                    )
+                    await client.leave_call(chat_id, close=False)
+            except (ConnectionNotFound, exceptions.NotInCallError):
+                pass
+            except Exception as e:
+                logger.debug(f"Error checking connection state for {chat_id}: {e}")
+
+            max_retries = 3
+            retry_delay = 1
+            for attempt in range(max_retries):
+                try:
+                    await client.play(
+                        chat_id=chat_id,
+                        stream=stream,
+                        config=types.GroupCallConfig(auto_start=True),
+                    )
+                    context = current_clone()
+                    if context is not None:
+                        set_active_clone(chat_id, context[0], context[1])
+                    else:
+                        previous_owner = get_active_clone(chat_id)
+                        if previous_owner is not None:
+                            with clone_context(*previous_owner):
+                                queue.clear(chat_id)
+                        clear_active_clone(chat_id)
+                    return True
+                except (exceptions.NoActiveGroupCall, errors.RPCError) as e:
+                    error_msg = str(e)
+                    if (
+                        "GROUPCALL_INVALID" in error_msg
+                        or "GROUPCALL" in error_msg
+                        or isinstance(e, exceptions.NoActiveGroupCall)
+                    ) and attempt < max_retries - 1:
+                        logger.debug(
+                            f"Group call transitioning for {chat_id}, retrying in "
+                            f"{retry_delay}s... (attempt {attempt + 1}/{max_retries})"
+                        )
+                        await asyncio.sleep(retry_delay)
+                        continue
+                    raise
+                except Exception as e:
+                    error_msg = str(e).lower()
+                    if (
+                        "cannot be initialized more than once" in error_msg
+                        or "connection" in error_msg
+                    ) and attempt < max_retries - 1:
+                        logger.debug(
+                            f"Connection error for {chat_id}, leaving and retrying... "
+                            f"(attempt {attempt + 1}/{max_retries})"
+                        )
+                        try:
+                            await client.leave_call(chat_id, close=False)
+                            await asyncio.sleep(retry_delay)
+                        except Exception:
+                            pass
+                        continue
+                    raise
+            return False
 
     async def _edit_media_with_retry(self, message: Message, media_obj: InputMediaPhoto, reply_markup):
         """Edit media with basic FloodWait handling."""
@@ -94,6 +193,8 @@ class TgCall(PyTgCalls):
             return None
 
     async def pause(self, chat_id: int) -> bool:
+        if not await self._clone_can_control_chat(chat_id):
+            return False
         client = await db.get_assistant(chat_id)
         try:
             await client.pause(chat_id)
@@ -112,6 +213,8 @@ class TgCall(PyTgCalls):
             return False
 
     async def resume(self, chat_id: int) -> bool:
+        if not await self._clone_can_control_chat(chat_id):
+            return False
         client = await db.get_assistant(chat_id)
         try:
             await client.resume(chat_id)
@@ -129,6 +232,10 @@ class TgCall(PyTgCalls):
             return False
 
     async def stop(self, chat_id: int) -> None:
+        if not await self._clone_can_control_chat(chat_id):
+            return
+        context = current_clone()
+        active_context = get_active_clone(chat_id)
         client = await db.get_assistant(chat_id)
 
         # Cancel any active preload tasks when stopping
@@ -138,7 +245,11 @@ class TgCall(PyTgCalls):
             logger.debug(f"Error cancelling preload for {chat_id}: {e}")
 
         try:
-            queue.clear(chat_id)
+            if context is None and active_context is not None:
+                with clone_context(*active_context):
+                    queue.clear(chat_id)
+            else:
+                queue.clear(chat_id)
             await db.remove_call(chat_id)
         except Exception as e:
             logger.warning(f"Error clearing queue/call for {chat_id}: {e}")
@@ -162,6 +273,7 @@ class TgCall(PyTgCalls):
                 "call already disconnected"
             ]):
                 logger.warning(f"Error leaving call for {chat_id}: {e}")
+        clear_active_clone(chat_id, context[0] if context else None)
 
     async def play_media(
         self,
@@ -182,6 +294,10 @@ class TgCall(PyTgCalls):
             message_chat_id: Where to send control messages (group chat in channel play mode)
                            If None, messages go to same chat as audio (chat_id)
         """
+        if not await self._clone_can_control_chat(chat_id):
+            if message:
+                await message.edit_text("❌ Another bot is already controlling playback in this group. Stop that playback first.")
+            return
         client = await db.get_assistant(chat_id)
         _lang = await lang.get_lang_for(getattr(media, "user_id", None), chat_id)
         await db.get_autoplay(chat_id)  # warm cache for the autoplay button
@@ -285,56 +401,9 @@ class TgCall(PyTgCalls):
         )
 
         try:
-            call = await client.get_call(chat_id)
-            if call:
-                logger.debug(
-                    f"Already connected to {chat_id}, leaving before reconnecting...")
-                await client.leave_call(chat_id, close=False)
-        except (ConnectionNotFound, exceptions.NotInCallError):
-            pass
-        except Exception as e:
-            logger.debug(f"Error checking connection state for {chat_id}: {e}")
-
-        max_retries = 3
-        retry_delay = 1
-
-        try:
-            for attempt in range(max_retries):
-                try:
-                    await client.play(
-                        chat_id=chat_id,
-                        stream=stream,
-                        config=types.GroupCallConfig(auto_start=True),
-                    )
-                    break
-                except (exceptions.NoActiveGroupCall, errors.RPCError) as e:
-                    error_msg = str(e)
-                    if "GROUPCALL_INVALID" in error_msg or "GROUPCALL" in error_msg or isinstance(e, exceptions.NoActiveGroupCall):
-                        if attempt < max_retries - 1:
-                            logger.debug(
-                                f"Group call transitioning for {chat_id}, retrying in {retry_delay}s... (attempt {attempt + 1}/{max_retries})")
-                            await asyncio.sleep(retry_delay)
-                            continue
-                        else:
-                            raise
-                    else:
-                        raise
-                except Exception as e:
-                    error_msg = str(e).lower()
-                    if "cannot be initialized more than once" in error_msg or "connection" in error_msg:
-                        if attempt < max_retries - 1:
-                            logger.debug(
-                                f"Connection error for {chat_id}, leaving and retrying... (attempt {attempt + 1}/{max_retries})")
-                            try:
-                                await client.leave_call(chat_id, close=False)
-                                await asyncio.sleep(retry_delay)
-                            except Exception:
-                                pass
-                            continue
-                        else:
-                            raise
-                    else:
-                        raise
+            started = await self._start_stream(chat_id, client, stream, message)
+            if not started:
+                return
 
             if seek_time:
                 media.time = seek_time
@@ -533,6 +602,8 @@ class TgCall(PyTgCalls):
     async def seek_stream(self, chat_id: int, seconds: int) -> bool:
         """Seek to a specific position in the current stream."""
         try:
+            if not await self._clone_can_control_chat(chat_id):
+                return False
             if not await db.get_call(chat_id):
                 return False
 
@@ -573,6 +644,8 @@ class TgCall(PyTgCalls):
             return False
 
     async def play_next(self, chat_id: int) -> None:
+        if not await self._clone_can_control_chat(chat_id):
+            return
         # setdefault is atomic in Python's GIL — safe from race conditions
         lock = self._play_next_locks.setdefault(chat_id, asyncio.Lock())
 
@@ -809,14 +882,24 @@ class TgCall(PyTgCalls):
                             if current_time - t < 5.0
                         }
 
-                        await self.play_next(chat_id)
+                        active = get_active_clone(chat_id)
+                        if active is not None:
+                            with clone_context(*active):
+                                await self.play_next(chat_id)
+                        else:
+                            await self.play_next(chat_id)
                 elif isinstance(update, types.ChatUpdate):
                     if update.status in [
                         types.ChatUpdate.Status.KICKED,
                         types.ChatUpdate.Status.LEFT_GROUP,
                         types.ChatUpdate.Status.CLOSED_VOICE_CHAT,
                     ]:
-                        await self.stop(update.chat_id)
+                        active = get_active_clone(update.chat_id)
+                        if active is not None:
+                            with clone_context(*active):
+                                await self.stop(update.chat_id)
+                        else:
+                            await self.stop(update.chat_id)
                 elif isinstance(update, getattr(types, "UpdatedGroupCallParticipant", ())):
                     # "who joined / who left the VC" alerts (Artistbots/vclog.py)
                     try:
