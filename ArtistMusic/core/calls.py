@@ -154,6 +154,7 @@ class TgCall(PyTgCalls):
         if not await self._clone_can_control_chat(chat_id):
             return
         context = current_clone()
+        active_context = get_active_clone(chat_id)
         client = await db.get_assistant(chat_id)
 
         # Cancel any active preload tasks when stopping
@@ -163,7 +164,11 @@ class TgCall(PyTgCalls):
             logger.debug(f"Error cancelling preload for {chat_id}: {e}")
 
         try:
-            queue.clear(chat_id)
+            if context is None and active_context is not None:
+                with clone_context(*active_context):
+                    queue.clear(chat_id)
+            else:
+                queue.clear(chat_id)
             await db.remove_call(chat_id)
         except Exception as e:
             logger.warning(f"Error clearing queue/call for {chat_id}: {e}")
@@ -340,6 +345,10 @@ class TgCall(PyTgCalls):
                     if context is not None:
                         set_active_clone(chat_id, context[0], context[1])
                     else:
+                        previous_owner = get_active_clone(chat_id)
+                        if previous_owner is not None:
+                            with clone_context(*previous_owner):
+                                queue.clear(chat_id)
                         clear_active_clone(chat_id)
                     break
                 except (exceptions.NoActiveGroupCall, errors.RPCError) as e:
