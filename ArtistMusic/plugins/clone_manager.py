@@ -15,7 +15,7 @@ from ArtistMusic import app, config, db, logger
 _clients = {}
 _pending = set()
 _collection = db.db.clone_bots
-MAX_CLONES_PER_USER = 3
+MAX_CLONES_PER_USER = 5
 _TOKEN_RE = re.compile(r"^\d{5,15}:[A-Za-z0-9_-]{20,}$")
 
 
@@ -394,7 +394,7 @@ async def clone_token_receiver(_, message):
         )
 
 
-@app.on_message(filters.command(["clonelist"]) & filters.private)
+@app.on_message(filters.command(["clones", "clonelist"]) & filters.private)
 async def clone_list(_, message):
     if not message.from_user:
         return
@@ -409,12 +409,12 @@ async def clone_list(_, message):
     await message.reply_text("\n".join(lines))
 
 
-@app.on_message(filters.command(["delclone"]) & filters.private)
+@app.on_message(filters.command(["unclone", "delclone"]) & filters.private)
 async def clone_delete(_, message):
     if not message.from_user:
         return
     if len(message.command) < 2 or not message.command[1].isdigit():
-        return await message.reply_text("Use: /delclone BOT_ID")
+        return await message.reply_text("Use: /unclone BOT_ID")
     bot_id = int(message.command[1])
     doc = await _collection.find_one({"_id": bot_id, "owner_id": message.from_user.id})
     if not doc:
@@ -436,6 +436,46 @@ async def clone_delete(_, message):
             pass
     await _collection.delete_one({"_id": bot_id, "owner_id": message.from_user.id})
     await message.reply_text("✅ Aapka clone delete ho gaya.")
+
+
+@app.on_message(filters.command(["resetclones"]) & filters.private)
+async def clone_reset(_, message):
+    if not message.from_user:
+        return
+    owner_id = message.from_user.id
+    docs = [doc async for doc in _collection.find({"owner_id": owner_id})]
+    if not docs:
+        return await message.reply_text("Aapke koi saved clones nahi hain. /clone se banayein.")
+    cipher = _cipher()
+    if cipher is None:
+        return await message.reply_text("Clone storage configured nahi hai; owner CLONE_SECRET check kare.")
+    restarted = failed = 0
+    for doc in docs:
+        bot_id = doc.get("_id")
+        running = _clients.pop(bot_id, None)
+        if running:
+            clone = running["client"]
+            try:
+                from ArtistMusic import tune
+                for chat_id in active_chats_for(clone):
+                    try:
+                        with clone_context(clone, owner_id):
+                            await tune.stop(chat_id)
+                    except Exception:
+                        logger.exception("Could not stop clone playback during reset.")
+                await clone.stop()
+            except Exception:
+                logger.exception("Could not stop clone client during reset.")
+        try:
+            token = cipher.decrypt(doc["token"].encode()).decode()
+            me = await _start_clone(token, owner_id, persist=False)
+            if me.id != bot_id:
+                raise RuntimeError("Stored clone identity mismatch.")
+            restarted += 1
+        except Exception:
+            failed += 1
+            logger.warning("A clone could not be reset for owner %s.", owner_id)
+    await message.reply_text(f"Clone reset complete. Restarted: {restarted}; Failed: {failed}")
 
 
 async def restore_clones():
